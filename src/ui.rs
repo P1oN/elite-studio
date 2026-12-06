@@ -1,4 +1,5 @@
 mod art;
+mod firmware;
 mod profile;
 mod tester;
 mod updates;
@@ -50,6 +51,7 @@ enum Dialog {
     Review,
     Recovery,
     Error,
+    Firmware,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,7 @@ pub(crate) struct Studio {
     quit_guard: QuitGuard,
     tester: Tester,
     usb_paddles: UsbPaddles,
+    firmware: firmware::State,
     followed_profile: Option<(ProfileSource, u8)>,
     rendered_press: Option<ControllerPress>,
     active: bool,
@@ -169,6 +172,7 @@ impl Studio {
             quit_guard,
             tester,
             usb_paddles: UsbPaddles::default(),
+            firmware: firmware::State::default(),
             followed_profile: None,
             rendered_press: None,
             active,
@@ -190,7 +194,7 @@ impl Studio {
     }
 
     pub(crate) fn is_busy(&self, _: &App) -> bool {
-        self.real.is_busy()
+        self.real.is_busy() || self.firmware.is_busy()
     }
 
     fn debug_mode(&self) -> bool {
@@ -224,7 +228,7 @@ impl Studio {
 
     #[cfg(debug_assertions)]
     fn use_demo(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.real.is_busy() || self.usb_paddles.running() {
+        if self.real.is_busy() || self.usb_paddles.running() || self.firmware.is_busy() {
             return;
         }
         if enabled {
@@ -236,7 +240,9 @@ impl Studio {
     }
 
     fn can_read_profiles(&self) -> bool {
-        !self.usb_paddles.running() && (self.debug_mode() || self.real.can_read())
+        !self.usb_paddles.running()
+            && !self.firmware.is_busy()
+            && (self.debug_mode() || self.real.can_read())
     }
 
     fn read_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,6 +261,7 @@ impl Studio {
 
     fn save_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.usb_paddles.running()
+            || self.firmware.is_busy()
             || !self.editor().is_confirming()
             || !self.editor().can_write()
         {
@@ -325,6 +332,12 @@ impl Studio {
     }
 
     fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog == Some(Dialog::Firmware) {
+            if self.firmware.is_busy() {
+                return;
+            }
+            self.firmware = firmware::State::Idle;
+        }
         self.editor_mut().cancel_confirmation();
         self.close_dialog(window, cx);
     }
@@ -465,6 +478,7 @@ impl Studio {
                             &[0, 1]
                         }
                         Dialog::Recovery if self.can_read_profiles() => &[0, 1],
+                        Dialog::Firmware if self.firmware_has_action() => &[0, 1],
                         _ => &[0],
                     };
                     let count = order.len();
@@ -581,6 +595,7 @@ impl Studio {
                     .child(icon("controller", 24., TEXT))
                     .when(!compact, |ui| ui.child(title("Elite Studio", 16.))),
             )
+            .child(self.firmware_button(cx))
             .child(
                 button(
                     "read-usb",
@@ -877,6 +892,7 @@ impl Studio {
                     .when(self.debug_mode(), |ui| self.debug_help(ui, cx)),
             ),
             Dialog::Diagnostics => ("Input diagnostics", diagnostics.expect("diagnostics dialog content")),
+            Dialog::Firmware => ("Controller firmware", self.firmware_content()),
             Dialog::Review => ("Review changes", self.review_content()),
             Dialog::Recovery => (
                 if self.debug_mode() { "Demo write interrupted" } else { "USB write unverified" },
@@ -916,7 +932,7 @@ impl Studio {
             } else {
                 ButtonStyle::Normal
             },
-            true,
+            kind != Dialog::Firmware || !self.firmware.is_busy(),
         )
         .track_focus(&self.dialog_focus[0])
         .on_click(cx.listener(|studio, _, window, cx| studio.cancel_dialog(window, cx)));
@@ -968,6 +984,7 @@ impl Studio {
                     )
                 }),
             ),
+            Dialog::Firmware => self.firmware_actions(actions.child(close), cx),
             Dialog::Error | Dialog::Diagnostics => actions.child(close),
         };
         div()

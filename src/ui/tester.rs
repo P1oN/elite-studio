@@ -17,6 +17,7 @@ impl Studio {
     pub(super) fn start_usb_paddles(&mut self, cx: &mut Context<Self>) {
         if self.debug_mode()
             || self.real.is_busy()
+            || self.firmware.is_busy()
             || !self.real.usb_present()
             || self.usb_paddles.running()
         {
@@ -121,7 +122,10 @@ impl Studio {
         if self.usb_paddles.running() {
             return !self.usb_paddles.stopping();
         }
-        !self.debug_mode() && !self.real.is_busy() && self.real.usb_present()
+        !self.debug_mode()
+            && !self.real.is_busy()
+            && !self.firmware.is_busy()
+            && self.real.usb_present()
     }
 
     fn controller_input(&mut self, compact: bool, cx: &mut Context<Self>) -> Div {

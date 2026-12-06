@@ -52,6 +52,7 @@ install -m 644 "$project/LICENSE" "$app/Contents/Resources/LICENSE-Elite-Studio"
 cargo build --locked --release -p elite-studio-profile
 install -m 755 "$CARGO_TARGET_DIR/release/elite-studio-profile" "$app/Contents/Helpers/elite-studio-profile"
 install -m 644 "$project/helper/LICENSE-xbelite2-configurator" "$app/Contents/Resources/"
+install -m 644 "$project/helper/LICENSE-xboxctl" "$app/Contents/Resources/"
 install -m 644 "$project/helper/libusb/LICENSE" "$app/Contents/Resources/LICENSE-libusb"
 
 helper="$app/Contents/Helpers/elite-studio-profile"

@@ -1,6 +1,10 @@
 mod device;
 #[path = "../../src/diagnostics.rs"]
 mod diagnostics;
+mod firmware;
+#[path = "../../src/firmware_wire.rs"]
+mod firmware_wire;
+mod gip;
 mod profile_io;
 mod protocol;
 mod usb_input;
@@ -63,6 +67,10 @@ fn main() {
         .collect();
     let result = args.and_then(|args| match args.as_slice() {
         [command, socket] if command == "usb-input" => usb_input::run(socket),
+        [command, payload] if command == "firmware" => {
+            let request = decode(payload)?;
+            output(io::BufWriter::new(io::stdout().lock()), &firmware::run(request)?)
+        }
         _ => run(&args, io::BufWriter::new(io::stdout().lock()), Usb::open),
     });
     if let Err(error) = result {

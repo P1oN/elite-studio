@@ -156,6 +156,10 @@ impl Native {
         identity_for(self.serial.as_ref(), self.session_at_open)
     }
 
+    pub(crate) fn serial(&self) -> Option<&str> {
+        self.serial.as_deref()
+    }
+
     pub(super) fn returned_identity(&self) -> Result<String> {
         // libusb's Darwin backend updates this device object's session_data during
         // re-enumeration. A successful attach waits for that update. Looking up a

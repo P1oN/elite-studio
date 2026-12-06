@@ -18,6 +18,7 @@ A native macOS profile editor and input tester for the **Xbox Elite Wireless Con
 | **Remap buttons and paddles** | Edit the Standard layout in slot 3. Assign supported gamepad outputs, disable inputs, or map all four paddles to F1–F12 when a compatible keyboard layout already exists in a saved profile. |
 | **Preview and verify** | Review changes before writing. Elite Studio backs up the original profiles locally and reads all three slots back to verify the result. |
 | **Test input** | See live buttons and axes, check individual paddle presses over USB, and inspect F-key reports from the controller over Bluetooth. |
+| **Update controller firmware** | Compare versions over USB and install firmware from Microsoft's Xbox Accessories catalog. Experimental on Elite Series 2. |
 
 ## Build and run
 
@@ -37,6 +38,8 @@ open "dist/Elite Studio.app"
 macOS asks for administrator authorization when Elite Studio accesses the controller directly over USB. Bluetooth F-key diagnostics use the system’s Input Monitoring permission.
 
 Elite Studio checks GitHub Releases at startup. When a newer stable build is available, **Download** opens its macOS ZIP in your browser.
+
+To update the controller, connect one Elite Series 2 with a USB-C data cable and open **Firmware… → Check for Firmware**. Elite Studio shows each component's installed and available versions, marks Microsoft beta packages, and asks you to confirm before writing. Keep the USB cable connected until the controller restarts and Elite Studio verifies the versions.
 
 ## Development
 
@@ -65,4 +68,4 @@ Pushing a version tag triggers GitHub Actions to sign, notarize, and publish `El
 
 ## License
 
-The original Elite Studio code is available under the [MIT License](LICENSE). The USB transport builds on xbelite2-configurator and bundles libusb under their respective licenses. [xbelite2-configurator](helper/LICENSE-xbelite2-configurator) · [libusb](helper/libusb/LICENSE)
+The original Elite Studio code is available under the [MIT License](LICENSE). The USB transport and firmware updater include third-party code under its respective licenses. [xbelite2-configurator](helper/LICENSE-xbelite2-configurator) · [libusb](helper/libusb/LICENSE) · [xboxctl](helper/LICENSE-xboxctl)

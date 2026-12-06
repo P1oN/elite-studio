@@ -49,6 +49,8 @@ on run argv
         set commandLine to commandLine & " usb-input " & quoted form of (item 5 of argv)
     else if operation is "apply" and (count of argv) is 5 then
         set commandLine to commandLine & " apply " & quoted form of (item 5 of argv)
+    else if operation is "firmware" and (count of argv) is 5 then
+        set commandLine to commandLine & " firmware " & quoted form of (item 5 of argv)
     else
         error "Unsupported Elite Studio request"
     end if
@@ -99,6 +101,18 @@ impl std::error::Error for AuthorizationCancelled {}
 pub(crate) fn read_profiles() -> Result<LoadedProfiles> {
     let (helper, digest) = verified_helper()?;
     LoadedProfiles::from_device(authorized(&helper, digest, "read", None)?)
+}
+
+pub(crate) fn firmware(
+    request: &crate::firmware_wire::Request,
+) -> Result<Vec<crate::firmware_wire::Component>> {
+    let (helper, digest) = verified_helper()?;
+    let json = serde_json::to_string(request)?;
+    let output = spawn_authorized(&helper, digest, "firmware", Some(&json))?
+        .wait_with_output()
+        .context("Could not wait for the firmware helper")?;
+    authorized_output(&output)?;
+    serde_json::from_slice(&output.stdout).context("Invalid firmware helper response")
 }
 
 pub(crate) fn commit_edit(
@@ -178,7 +192,13 @@ fn spawn_authorized(
     operation: &str,
     data: Option<&str>,
 ) -> Result<Child> {
-    let mut command = Command::new("/usr/bin/osascript");
+    let mut command = if operation == "firmware" {
+        let mut command = Command::new("/usr/bin/caffeinate");
+        command.args(["-i", "/usr/bin/osascript"]);
+        command
+    } else {
+        Command::new("/usr/bin/osascript")
+    };
     command
         .arg("-s")
         .arg("h")

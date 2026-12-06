@@ -1,5 +1,7 @@
 mod bluetooth_hid;
 mod diagnostics;
+mod firmware;
+mod firmware_wire;
 mod input;
 mod profile_editor;
 mod quit_guard;

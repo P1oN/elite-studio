@@ -416,6 +416,10 @@ pub struct UsbConnection {
 }
 
 impl UsbConnection {
+    pub(crate) fn serial(&self) -> Option<&str> {
+        self.serial.as_deref()
+    }
+
     pub(crate) fn matches_helper(&self, identity: &str) -> Option<bool> {
         if identity.starts_with("serial-") {
             self.serial.as_deref().map(|serial| serial == identity)

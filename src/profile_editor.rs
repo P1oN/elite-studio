@@ -281,6 +281,12 @@ impl ProfileEditor {
         self.read.is_some() && !self.snapshot_current
     }
 
+    pub(crate) fn invalidate_usb_snapshot(&mut self) {
+        self.snapshot_current = false;
+        self.confirming = false;
+        self.reattach_until = None;
+    }
+
     // libusb may release the captured device just before IOKit publishes its new entry.
     // Only an identified return of the controller read by the helper can complete that transition.
     fn bind_after_job(&mut self) {
