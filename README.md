@@ -2,6 +2,8 @@
 
 A native macOS profile editor and input tester for the **Xbox Elite Wireless Controller Series 2**. Configure your controller over USB-C, then unplug it and use the saved profile over Bluetooth with Elite Studio closed.
 
+[![Скачать для macOS](docs/download-macos.svg)](https://github.com/P1oN/elite-studio/releases/download/v0.1.0/Elite-Studio-0.1.0-macos-arm64.zip)
+
 **macOS 27 or later · Apple silicon · Xbox Elite Series 2**
 
 ![Elite Studio interface mockup showing the rear view and F-key assignments for all four paddles](design/elite-studio-preview.png)
