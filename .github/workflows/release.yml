@@ -5,6 +5,11 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+    inputs:
+      verify_signing:
+        description: Sign and notarize a test build from a branch
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,14 +58,14 @@ jobs:
         run: cargo test --locked --workspace
 
       - name: Verify the local build path
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' && !inputs.verify_signing
         shell: bash
         run: |
           ./scripts/build-app.sh
           python3 scripts/check-app.py
 
       - name: Build and sign with Developer ID
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.verify_signing
         shell: bash
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -101,7 +106,7 @@ jobs:
           python3 scripts/check-app.py
 
       - name: Notarize the app and verify the release ZIP
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || inputs.verify_signing
         shell: bash
         env:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}

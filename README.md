@@ -57,8 +57,10 @@ Run the bundle check after building the app. It verifies the signature, the bund
 - [GIP protocol notes](helper/UPSTREAM-PROTOCOL.md) describe the USB exchange.
 - [Roadmap](ToDo.md) tracks firmware update work.
 
-The USB transport builds on xbelite2-configurator and bundles libusb. See the included [xbelite2-configurator license](helper/LICENSE-xbelite2-configurator) and [libusb license](helper/libusb/LICENSE).
-
 ### Release downloads
 
 Pushing a version tag triggers GitHub Actions to sign, notarize, and publish `Elite-Studio-macos-arm64.zip`. The download button uses that filename for the latest release. [Release setup and publishing](docs/releases.md)
+
+## License
+
+The original Elite Studio code is available under the [MIT License](LICENSE). The USB transport builds on xbelite2-configurator and bundles libusb under their respective licenses. [xbelite2-configurator](helper/LICENSE-xbelite2-configurator) · [libusb](helper/libusb/LICENSE)

@@ -48,6 +48,7 @@ app="$stage/Elite Studio.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 install -m 644 "$plist" "$app/Contents/Info.plist"
 install -m 644 "$project/packaging/EliteStudio.icns" "$app/Contents/Resources/"
+install -m 644 "$project/LICENSE" "$app/Contents/Resources/LICENSE-Elite-Studio"
 cargo build --locked --release -p elite-studio-profile
 install -m 755 "$CARGO_TARGET_DIR/release/elite-studio-profile" "$app/Contents/Helpers/elite-studio-profile"
 install -m 644 "$project/helper/LICENSE-xbelite2-configurator" "$app/Contents/Resources/"

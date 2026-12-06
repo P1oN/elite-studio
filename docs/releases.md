@@ -29,3 +29,5 @@ Add these [Actions secrets](https://github.com/P1oN/elite-studio/settings/secret
 3. Follow the [Actions run](https://github.com/P1oN/elite-studio/actions/workflows/release.yml). The workflow publishes only after both release files are attached and their checksums match. The README button keeps its permanent download URL.
 
 If a run fails, rerun the same workflow. It can resume an existing draft for the tag. To check the build and tests without signing secrets or publishing a release, run `gh workflow run release.yml --ref main`.
+
+To verify the signing secrets and notarization before pushing a tag, run `gh workflow run release.yml --ref main -f verify_signing=true`. This branch run builds and verifies the release ZIP without publishing it.
