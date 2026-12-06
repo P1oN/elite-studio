@@ -1,0 +1,221 @@
+name: macOS release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_ASSET: Elite-Studio-macos-arm64.zip
+  LIBUSB_SOURCE: libusb-1.0.30.tar.bz2
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Verify source and SDK
+        id: source
+        shell: bash
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          deployment_target=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' packaging/Info.plist)
+          echo "MACOSX_DEPLOYMENT_TARGET=$deployment_target" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)
+            cargo_version=$(cargo metadata --locked --no-deps --format-version 1 \
+              | jq -er '.packages[] | select(.name == "elite-studio") | .version')
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ||
+                  "$GITHUB_REF_NAME" != "v$version" || "$cargo_version" != "$version" ]]; then
+              echo 'The tag, app bundle version, and Cargo package version must match.' >&2
+              exit 1
+            fi
+          fi
+
+      - name: Run workspace tests
+        run: cargo test --locked --workspace
+
+      - name: Verify the local build path
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          ./scripts/build-app.sh
+          python3 scripts/check-app.py
+
+      - name: Build and sign with Developer ID
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          : "${MACOS_CERTIFICATE:?Set the MACOS_CERTIFICATE Actions secret}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Set the MACOS_CERTIFICATE_PASSWORD Actions secret}"
+
+          original_umask=$(umask)
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/elite-signing.XXXXXXXX")
+          keychain="$signing_dir/signing.keychain-db"
+          certificate="$signing_dir/developer-id.p12"
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -f -- "$certificate"
+            rmdir "$signing_dir"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$MACOS_CERTIFICATE" | /usr/bin/base64 -D > "$certificate"
+          keychain_password=$(openssl rand -hex 32)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -f pkcs12 \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          rm -f -- "$certificate"
+          unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD keychain_password
+          umask "$original_umask"
+
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/"Developer ID Application:/ {print $2; exit}')
+          : "${identity:?The certificate archive must contain a valid Developer ID Application identity and private key}"
+          ELITE_STUDIO_DISTRIBUTION=1 ELITE_STUDIO_SIGN_IDENTITY="$identity" ./scripts/build-app.sh
+          python3 scripts/check-app.py
+
+      - name: Notarize the app and verify the release ZIP
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          : "${APPLE_NOTARY_KEY:?Set the APPLE_NOTARY_KEY Actions secret}"
+          : "${APPLE_NOTARY_KEY_ID:?Set the APPLE_NOTARY_KEY_ID Actions secret}"
+          : "${APPLE_NOTARY_ISSUER:?Set the APPLE_NOTARY_ISSUER Actions secret}"
+
+          app='dist/Elite Studio.app'
+          key=$(mktemp "$RUNNER_TEMP/elite-notary.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$APPLE_NOTARY_KEY" > "$key"
+          unset APPLE_NOTARY_KEY
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/notary.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notary.zip" --key "$key" \
+            --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" \
+            --wait --timeout 20m --output-format json > "$RUNNER_TEMP/notary-result.json"
+          cat "$RUNNER_TEMP/notary-result.json"
+          jq -e '.status == "Accepted"' "$RUNNER_TEMP/notary-result.json" > /dev/null
+
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if xcrun stapler staple "$app"; then break; fi
+          done
+
+          mkdir -p dist/release
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/$RELEASE_ASSET"
+          /usr/bin/ditto -x -k "dist/release/$RELEASE_ASSET" "$RUNNER_TEMP/extracted-release"
+          extracted_app="$RUNNER_TEMP/extracted-release/Elite Studio.app"
+          xcrun stapler validate "$extracted_app"
+          /usr/bin/syspolicy_check distribution "$extracted_app"
+          python3 scripts/check-app.py "$extracted_app"
+
+      - name: Collect libusb source
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          source_archive="dist/release/$LIBUSB_SOURCE"
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "$source_archive" "https://github.com/libusb/libusb/releases/download/v1.0.30/$LIBUSB_SOURCE"
+          printf '%s  %s\n' fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf "$source_archive" \
+            | shasum -a 256 --check
+          tar -xOf "$source_archive" libusb-1.0.30/libusb/libusb.h | cmp - helper/libusb/include/libusb.h
+          tar -xOf "$source_archive" libusb-1.0.30/COPYING | cmp - helper/libusb/LICENSE
+
+      - name: Save verified release assets
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-release
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: macos-release-publication
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-release
+          path: release
+
+      - name: Publish the release with the verified assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          tag_commit=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
+          if [[ "$tag_commit" != "$BUILT_COMMIT" ]]; then
+            echo 'The tag changed after the release build.' >&2
+            exit 1
+          fi
+
+          if release=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
+            if [[ $(jq -r .isDraft <<< "$release") == false ]]; then
+              jq -e --arg app "$RELEASE_ASSET" --arg libusb "$LIBUSB_SOURCE" \
+                '([.assets[].name] | index($app) != null and index($libusb) != null)' \
+                <<< "$release" > /dev/null
+              echo "$tag is already published with its release assets."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --draft --verify-tag --generate-notes \
+              --title "Elite Studio ${tag#v}" \
+              --notes "Download **$RELEASE_ASSET** for Apple silicon and macOS 27 or later. The ZIP contains the signed and notarized Elite Studio.app."
+          fi
+
+          gh release upload "$tag" "release/$RELEASE_ASSET" "release/$LIBUSB_SOURCE" --clobber
+          release=$(gh release view "$tag" --json assets)
+          for name in "$RELEASE_ASSET" "$LIBUSB_SOURCE"; do
+            digest=$(sha256sum "release/$name" | cut -d ' ' -f 1)
+            jq -e --arg name "$name" --arg digest "sha256:$digest" \
+              'any(.assets[]; .name == $name and .digest == $digest)' <<< "$release" >/dev/null
+          done
+
+          latest_tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json isLatest,tagName --jq '.[] | select(.isLatest) | .tagName')
+          newest=$(printf '%s\n' "$latest_tag" "$tag" | sort -V | tail -n 1)
+          if [[ "$newest" == "$tag" ]]; then
+            gh release edit "$tag" --draft=false --prerelease=false --latest
+          else
+            gh release edit "$tag" --draft=false --prerelease=false --latest=false
+          fi

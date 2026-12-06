@@ -61,4 +61,4 @@ The USB transport builds on xbelite2-configurator and bundles libusb. See the in
 
 ### Release downloads
 
-Upload the signed and notarized app archive as `Elite-Studio-macos-arm64.zip` before publishing a release as latest. The README download button uses that filename for every release. [GitHub release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
+Pushing a version tag triggers GitHub Actions to sign, notarize, and publish `Elite-Studio-macos-arm64.zip`. The download button uses that filename for the latest release. [Release setup and publishing](docs/releases.md)

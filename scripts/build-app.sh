@@ -15,6 +15,15 @@ export MACOSX_DEPLOYMENT_TARGET
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project/target}"
 sign_identity=${ELITE_STUDIO_SIGN_IDENTITY:-$(git config --local --get eliteStudio.signingIdentity 2>/dev/null || true)}
 sign_identity=${sign_identity:--}
+if [ "${ELITE_STUDIO_DISTRIBUTION:-0}" = 1 ]; then
+    if [ "$sign_identity" = - ]; then
+        echo "Distribution builds require a Developer ID Application signing identity." >&2
+        exit 1
+    fi
+    set -- --timestamp --options runtime
+else
+    set -- --timestamp=none
+fi
 mkdir -p "$project/dist"
 destination="$project/dist/Elite Studio.app"
 stage=$(mktemp -d "$project/dist/.build.XXXXXXXX")
@@ -45,11 +54,16 @@ install -m 644 "$project/helper/LICENSE-xbelite2-configurator" "$app/Contents/Re
 install -m 644 "$project/helper/libusb/LICENSE" "$app/Contents/Resources/LICENSE-libusb"
 
 helper="$app/Contents/Helpers/elite-studio-profile"
-/usr/bin/codesign --force --timestamp=none --sign "$sign_identity" "$helper"
+/usr/bin/codesign --force "$@" --sign "$sign_identity" "$helper"
+if [ "${ELITE_STUDIO_DISTRIBUTION:-0}" = 1 ] &&
+    ! /usr/bin/codesign -dv --verbose=2 "$helper" 2>&1 | grep -q '^Authority=Developer ID Application:'; then
+    echo "Distribution builds require a Developer ID Application certificate." >&2
+    exit 1
+fi
 helper_hash=$(/usr/bin/shasum -a 256 < "$helper")
 ELITE_STUDIO_HELPER_SHA256=${helper_hash%% *} cargo build --locked --release -p elite-studio
 install -m 755 "$CARGO_TARGET_DIR/release/elite-studio" "$app/Contents/MacOS/elite-studio"
-/usr/bin/codesign --force --timestamp=none --sign "$sign_identity" "$app"
+/usr/bin/codesign --force "$@" --sign "$sign_identity" "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
 
 if [ -e "$destination" ] || [ -L "$destination" ]; then

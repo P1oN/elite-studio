@@ -1,5 +1,6 @@
 """Check the signed bundle and replay the profile plan fixtures without opening USB."""
 
+import argparse
 import copy
 import hashlib
 import json
@@ -9,10 +10,13 @@ from pathlib import Path
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    app = root / "dist/Elite Studio.app"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", nargs="?", type=Path, default=root / "dist/Elite Studio.app")
+    app = parser.parse_args().app.resolve()
     helper = app / "Contents/Helpers/elite-studio-profile"
     gui = app / "Contents/MacOS/elite-studio"
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], check=True)
+    subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", gui], check=True)
     subprocess.run(["/usr/bin/lipo", "-verify_arch", "arm64", helper], check=True)
     digest = hashlib.sha256(helper.read_bytes()).hexdigest()
     if digest.encode("ascii") not in gui.read_bytes():
