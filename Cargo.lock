@@ -1199,6 +1199,8 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-game-controller",
  "objc2-io-kit",
+ "semver",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",

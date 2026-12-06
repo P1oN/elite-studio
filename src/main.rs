@@ -6,6 +6,7 @@ mod quit_guard;
 mod tester;
 mod transport;
 mod ui;
+mod updates;
 mod usb_paddles;
 
 use gpui::{

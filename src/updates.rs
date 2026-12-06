@@ -1,0 +1,151 @@
+use std::{cmp::Ordering, process::Command};
+
+use anyhow::{Context, Result, ensure};
+use semver::Version;
+use serde::Deserialize;
+
+const LATEST_RELEASE: &str = "https://api.github.com/repos/P1oN/elite-studio/releases/latest";
+const RELEASE_DOWNLOADS: &str = "https://github.com/P1oN/elite-studio/releases/download";
+const MACOS_ARCHIVE: &str = "Elite-Studio-macos-arm64.zip";
+
+#[derive(Debug)]
+pub(crate) struct Update {
+    pub(crate) version: Version,
+    pub(crate) download_url: String,
+}
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+    browser_download_url: String,
+}
+
+pub(crate) fn check() -> Result<Option<Update>> {
+    let output = Command::new("/usr/bin/curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            "524288",
+            "--proto",
+            "=https",
+            "--header",
+            "Accept: application/vnd.github+json",
+            "--user-agent",
+            concat!("Elite-Studio/", env!("CARGO_PKG_VERSION")),
+            LATEST_RELEASE,
+        ])
+        .env_clear()
+        .output()
+        .context("Could not contact GitHub Releases")?;
+    ensure!(
+        output.status.success(),
+        "GitHub request failed ({})",
+        output.status
+    );
+    let installed = Version::parse(env!("CARGO_PKG_VERSION"))?;
+    find_update(&output.stdout, &installed)
+}
+
+fn find_update(response: &[u8], installed: &Version) -> Result<Option<Update>> {
+    let release: Release = serde_json::from_slice(response).context("Invalid GitHub release")?;
+    if release.draft || release.prerelease {
+        return Ok(None);
+    }
+    let version = release
+        .tag_name
+        .strip_prefix('v')
+        .context("GitHub release has no version tag")?
+        .parse::<Version>()?;
+    if !version.pre.is_empty() || version.cmp_precedence(installed) != Ordering::Greater {
+        return Ok(None);
+    }
+
+    let download_url = format!("{RELEASE_DOWNLOADS}/{}/{MACOS_ARCHIVE}", release.tag_name);
+    ensure!(
+        release.assets.iter().any(|asset| {
+            asset.name == MACOS_ARCHIVE
+                && asset.state == "uploaded"
+                && asset.browser_download_url == download_url
+        }),
+        "GitHub release has no macOS archive"
+    );
+
+    Ok(Some(Update {
+        version,
+        download_url,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json, to_vec};
+
+    fn release(tag: &str) -> Value {
+        json!({
+            "tag_name": tag,
+            "draft": false,
+            "prerelease": false,
+            "assets": [{
+                "name": MACOS_ARCHIVE,
+                "state": "uploaded",
+                "browser_download_url": format!("{RELEASE_DOWNLOADS}/{tag}/{MACOS_ARCHIVE}"),
+            }],
+        })
+    }
+
+    fn check_release(release: &Value) -> Result<Option<Update>> {
+        find_update(&to_vec(release).unwrap(), &Version::new(0, 1, 2))
+    }
+
+    #[test]
+    fn offers_the_newer_stable_mac_archive() {
+        let update = check_release(&release("v0.1.10")).unwrap().unwrap();
+        assert_eq!(update.version, Version::new(0, 1, 10));
+        assert_eq!(
+            update.download_url,
+            format!("{RELEASE_DOWNLOADS}/v0.1.10/{MACOS_ARCHIVE}")
+        );
+    }
+
+    #[test]
+    fn ignores_older_current_and_unpublished_releases() {
+        for tag in ["v0.1.1", "v0.1.2", "v0.1.2+rebuild", "v0.1.3-beta.1"] {
+            assert!(check_release(&release(tag)).unwrap().is_none());
+        }
+        for flag in ["draft", "prerelease"] {
+            let mut release = release("v0.1.3");
+            release[flag] = json!(true);
+            assert!(check_release(&release).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_metadata_and_missing_or_mismatched_archives() {
+        assert!(find_update(b"{}", &Version::new(0, 1, 2)).is_err());
+        assert!(check_release(&release("v0.1.next")).is_err());
+
+        for (field, value) in [
+            ("name", "Elite-Studio-macos-intel.zip"),
+            ("state", "starter"),
+            ("browser_download_url", "https://example.com/untrusted.zip"),
+        ] {
+            let mut release = release("v0.1.3");
+            release["assets"][0][field] = json!(value);
+            assert!(check_release(&release).is_err());
+        }
+    }
+}

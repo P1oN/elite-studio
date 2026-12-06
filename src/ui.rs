@@ -1,6 +1,7 @@
 mod art;
 mod profile;
 mod tester;
+mod updates;
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use crate::{
     profile_editor::{Job, Layout, Operation, PaddleMode, ProfileEditor, Status},
     quit_guard::QuitGuard,
     tester::{ControllerPress, Tester},
+    updates::Update,
     usb_paddles::UsbPaddles,
 };
 
@@ -98,6 +100,7 @@ pub(crate) struct Studio {
     focus: FocusHandle,
     diagram_focus: FocusHandle,
     menu_focus: FocusHandle,
+    available_update: Option<Update>,
     _input_task: Task<()>,
 }
 
@@ -154,6 +157,7 @@ impl Studio {
         });
         let active = window.is_window_active();
         let tester = Tester::new(active);
+        Self::check_for_updates(window, cx);
         Self {
             real: ProfileEditor::new(tester.gamepad().usb.clone()),
             #[cfg(debug_assertions)]
@@ -180,6 +184,7 @@ impl Studio {
             focus,
             diagram_focus: cx.focus_handle(),
             menu_focus: cx.focus_handle(),
+            available_update: None,
             _input_task: input_task,
         }
     }
@@ -498,7 +503,12 @@ impl Render for Studio {
         {
             origin.focus(window);
         }
-        let main = self.profile_panel(compact, window.viewport_size(), cx);
+        let update_banner = self.update_banner(cx);
+        let mut panel_space = window.viewport_size();
+        if update_banner.is_some() {
+            panel_space.height -= px(updates::BANNER_HEIGHT);
+        }
+        let main = self.profile_panel(compact, panel_space, cx);
         div()
             .relative()
             .id("studio")
@@ -518,6 +528,7 @@ impl Render for Studio {
             .text_size(px(13.))
             .line_height(px(18.))
             .child(self.toolbar(compact, cx))
+            .children(update_banner)
             .child(main)
             .child(self.footer(compact, cx))
             .when_some(self.dialog, |root, dialog| {

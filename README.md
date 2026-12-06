@@ -36,6 +36,8 @@ open "dist/Elite Studio.app"
 
 macOS asks for administrator authorization when Elite Studio accesses the controller directly over USB. Bluetooth F-key diagnostics use the system’s Input Monitoring permission.
 
+Elite Studio checks GitHub Releases at startup. When a newer stable build is available, **Download** opens its macOS ZIP in your browser.
+
 ## Development
 
 ```sh
