@@ -2,7 +2,7 @@
 
 A native macOS profile editor and input tester for the **Xbox Elite Wireless Controller Series 2**. Configure your controller over USB-C, then unplug it and use the saved profile over Bluetooth with Elite Studio closed.
 
-[![Скачать для macOS](docs/download-macos.svg)](https://github.com/P1oN/elite-studio/releases/download/v0.1.0/Elite-Studio-0.1.0-macos-arm64.zip)
+[![Скачать для macOS](docs/download-macos.svg)](https://github.com/P1oN/elite-studio/releases/latest/download/Elite-Studio-macos-arm64.zip)
 
 **macOS 27 or later · Apple silicon · Xbox Elite Series 2**
 
@@ -58,3 +58,7 @@ Run the bundle check after building the app. It verifies the signature, the bund
 - [Roadmap](ToDo.md) tracks firmware update work.
 
 The USB transport builds on xbelite2-configurator and bundles libusb. See the included [xbelite2-configurator license](helper/LICENSE-xbelite2-configurator) and [libusb license](helper/libusb/LICENSE).
+
+### Release downloads
+
+Upload the signed and notarized app archive as `Elite-Studio-macos-arm64.zip` before publishing a release as latest. The README download button uses that filename for every release. [GitHub release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
