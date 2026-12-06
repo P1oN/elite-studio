@@ -1,0 +1,13 @@
+[package]
+name = "elite-profiles"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+hex = "=0.4.3"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

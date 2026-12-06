@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$project"
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
+    echo "Elite Studio.app must be built on Apple Silicon macOS." >&2
+    exit 1
+fi
+
+plist="$project/packaging/Info.plist"
+/usr/bin/plutil -lint "$plist" >/dev/null
+MACOSX_DEPLOYMENT_TARGET=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
+export MACOSX_DEPLOYMENT_TARGET
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$project/target}"
+sign_identity=${ELITE_STUDIO_SIGN_IDENTITY:-$(git config --local --get eliteStudio.signingIdentity 2>/dev/null || true)}
+sign_identity=${sign_identity:--}
+mkdir -p "$project/dist"
+destination="$project/dist/Elite Studio.app"
+stage=$(mktemp -d "$project/dist/.build.XXXXXXXX")
+previous="$stage/previous.app"
+
+cleanup() {
+    status=$?
+    trap - EXIT
+    if [ -d "$previous" ] && [ ! -e "$destination" ] && [ ! -L "$destination" ]; then
+        if ! mv -- "$previous" "$destination"; then
+            printf 'Previous app preserved at %s\n' "$previous" >&2
+            exit 1
+        fi
+    fi
+    rm -rf -- "$stage"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+app="$stage/Elite Studio.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
+install -m 644 "$plist" "$app/Contents/Info.plist"
+install -m 644 "$project/packaging/EliteStudio.icns" "$app/Contents/Resources/"
+cargo build --locked --release -p elite-studio-profile
+install -m 755 "$CARGO_TARGET_DIR/release/elite-studio-profile" "$app/Contents/Helpers/elite-studio-profile"
+install -m 644 "$project/helper/LICENSE-xbelite2-configurator" "$app/Contents/Resources/"
+install -m 644 "$project/helper/libusb/LICENSE" "$app/Contents/Resources/LICENSE-libusb"
+
+helper="$app/Contents/Helpers/elite-studio-profile"
+/usr/bin/codesign --force --timestamp=none --sign "$sign_identity" "$helper"
+helper_hash=$(/usr/bin/shasum -a 256 < "$helper")
+ELITE_STUDIO_HELPER_SHA256=${helper_hash%% *} cargo build --locked --release -p elite-studio
+install -m 755 "$CARGO_TARGET_DIR/release/elite-studio" "$app/Contents/MacOS/elite-studio"
+/usr/bin/codesign --force --timestamp=none --sign "$sign_identity" "$app"
+/usr/bin/codesign --verify --deep --strict "$app"
+
+if [ -e "$destination" ] || [ -L "$destination" ]; then
+    current_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$destination/Contents/Info.plist" 2>/dev/null || true)
+    if [ -L "$destination" ] || [ "$current_id" != local.elite-studio ]; then
+        echo "Cannot replace existing item at $destination." >&2
+        exit 1
+    fi
+    mv -- "$destination" "$previous"
+fi
+mv -- "$app" "$destination"
+printf '%s\n' "$destination"

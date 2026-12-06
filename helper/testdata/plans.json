@@ -1,0 +1,138 @@
+[
+  {
+    "name": "four_function_keys",
+    "source_pages": {},
+    "edits": [
+      {"input": "P1", "output": "key:9"},
+      {"input": "P2", "output": "key:10"},
+      {"input": "P3", "output": "key:8"},
+      {"input": "P4", "output": "key:12"}
+    ],
+    "expected_pages": {
+      "24": "11424341450405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000c00300",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "preview": {
+      "changes": [
+        {"input": "P1", "before": {"value": "pad:5", "label": "B"}, "after": {"value": "key:9", "label": "F9"}},
+        {"input": "P2", "before": {"value": "pad:7", "label": "Y"}, "after": {"value": "key:10", "label": "F10"}},
+        {"input": "P3", "before": {"value": "pad:4", "label": "A"}, "after": {"value": "key:8", "label": "F8"}},
+        {"input": "P4", "before": {"value": "pad:6", "label": "X"}, "after": {"value": "key:12", "label": "F12"}}
+      ],
+      "conflicts": [],
+      "page_flags_changed": true
+    }
+  },
+  {
+    "name": "duplicate_gamepad_outputs",
+    "source_pages": {},
+    "edits": [
+      {"input": "A", "output": "pad:5"}
+    ],
+    "expected_pages": {
+      "24": "11050704060505060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "preview": {
+      "changes": [
+        {"input": "A", "before": {"value": "pad:4", "label": "A"}, "after": {"value": "pad:5", "label": "B"}}
+      ],
+      "conflicts": [
+        {"output": {"value": "pad:5", "label": "B"}, "inputs": ["P1", "A", "B"]},
+        {"output": {"value": "pad:7", "label": "Y"}, "inputs": ["P2", "Y"]},
+        {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X"]}
+      ],
+      "page_flags_changed": true
+    }
+  },
+  {
+    "name": "disabled_and_dpad",
+    "source_pages": {},
+    "edits": [
+      {"input": "LB", "output": "pad:0"},
+      {"input": "D-pad Left", "output": "pad:6"}
+    ],
+    "expected_pages": {
+      "24": "1105070406040506070809060b000d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "preview": {
+      "changes": [
+        {"input": "D-pad Left", "before": {"value": "pad:10", "label": "D-pad Left"}, "after": {"value": "pad:6", "label": "X"}},
+        {"input": "LB", "before": {"value": "pad:12", "label": "LB"}, "after": {"value": "pad:0", "label": "Отключено"}}
+      ],
+      "conflicts": [
+        {"output": {"value": "pad:5", "label": "B"}, "inputs": ["P1", "B"]},
+        {"output": {"value": "pad:7", "label": "Y"}, "inputs": ["P2", "Y"]},
+        {"output": {"value": "pad:4", "label": "A"}, "inputs": ["P3", "A"]},
+        {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X", "D-pad Left"]}
+      ],
+      "page_flags_changed": true
+    }
+  },
+  {
+    "name": "remap_existing_keyboard_and_gamepad",
+    "source_pages": {
+      "24": "11424341450405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000c00300",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "edits": [
+      {"input": "A", "output": "pad:5"},
+      {"input": "P1", "output": "key:10"}
+    ],
+    "expected_pages": {
+      "24": "11434341450505060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000c00300"
+    },
+    "preview": {
+      "changes": [
+        {"input": "P1", "before": {"value": "key:9", "label": "F9"}, "after": {"value": "key:10", "label": "F10"}},
+        {"input": "A", "before": {"value": "pad:4", "label": "A"}, "after": {"value": "pad:5", "label": "B"}}
+      ],
+      "conflicts": [
+        {"output": {"value": "key:10", "label": "F10"}, "inputs": ["P1", "P2"]},
+        {"output": {"value": "pad:5", "label": "B"}, "inputs": ["A", "B"]}
+      ],
+      "page_flags_changed": false
+    }
+  },
+  {
+    "name": "return_to_gamepad_mode",
+    "source_pages": {
+      "24": "11434341450505060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000c00300",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "edits": [
+      {"input": "P1", "output": "pad:5"},
+      {"input": "P2", "output": "pad:7"},
+      {"input": "P3", "output": "pad:4"},
+      {"input": "P4", "output": "pad:6"}
+    ],
+    "expected_pages": {
+      "24": "11050704060505060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000"
+    },
+    "preview": {
+      "changes": [
+        {"input": "P1", "before": {"value": "key:10", "label": "F10"}, "after": {"value": "pad:5", "label": "B"}},
+        {"input": "P2", "before": {"value": "key:10", "label": "F10"}, "after": {"value": "pad:7", "label": "Y"}},
+        {"input": "P3", "before": {"value": "key:8", "label": "F8"}, "after": {"value": "pad:4", "label": "A"}},
+        {"input": "P4", "before": {"value": "key:12", "label": "F12"}, "after": {"value": "pad:6", "label": "X"}}
+      ],
+      "conflicts": [
+        {"output": {"value": "pad:5", "label": "B"}, "inputs": ["P1", "A", "B"]},
+        {"output": {"value": "pad:7", "label": "Y"}, "inputs": ["P2", "Y"]},
+        {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X"]}
+      ],
+      "page_flags_changed": false
+    }
+  }
+]

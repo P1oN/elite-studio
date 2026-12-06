@@ -1,0 +1,20 @@
+[package]
+name = "elite-studio-profile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "elite-studio-profile"
+path = "src/main.rs"
+
+[dependencies]
+elite-profiles = { path = "../profiles" }
+anyhow = "1"
+hex = "=0.4.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+cc = "=1.13.0"
+bindgen = { version = "=0.71.1", default-features = false, features = ["runtime"] }

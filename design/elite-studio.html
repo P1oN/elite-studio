@@ -1,0 +1,1006 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#24272b"><title>Elite Studio</title><style>:root {
+  color-scheme:dark;--ink:#e4e7eb;--muted:#a6adb5;--line:#41464c;--blue:#a3c0de;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px;
+  --space-5:20px; --space-6:24px; --space-8:32px;
+  --size-caption:12px; --size-body:13px; --size-value:14px;
+  --size-section:16px; --size-dialog:20px; --size-title:24px;
+  --radius-control:4px; --radius-group:6px; --radius-panel:8px; --radius-window:12px;
+  --page-inset:var(--space-6); --control-height:32px;
+  font:var(--size-body)/1.45 "Helvetica Neue",-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+  color:var(--ink);background:#191c20;-webkit-font-smoothing:antialiased
+}
+* {box-sizing:border-box}
+body {margin:0;padding:var(--space-8) clamp(16px,4.167vw,64px);min-height:100dvh;display:grid;align-items:center;background:linear-gradient(145deg,#202429,#191b1e 80%)}
+h1,h2,h3,p {margin:0}
+button,select {font:inherit;color:inherit}
+button,select:not(:disabled) {cursor:pointer}
+button:disabled,select:disabled {cursor:default}
+button {border:0;background:none;margin:0}
+:where(button,select,input):focus-visible {outline:2px solid #a5c6ea;outline-offset:3px}
+[hidden] {display:none!important}
+i[data-icon] {display:inline-flex;align-items:center;justify-content:center;flex:none}
+i[data-icon] svg {width:16px;height:16px;stroke-width:1.65}
+.window {width:min(1080px,100%);margin:auto;overflow:hidden;background:#25282c;border:1px solid #484c51;border-radius:var(--radius-window);box-shadow:0 18px 48px -16px #0009,0 2px 7px #0006}
+.toolbar {height:56px;padding:0 var(--page-inset);display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#373b40,#31353a);border-top:1px solid #52565b;border-bottom:1px solid #191c20;box-shadow:0 1px 0 #ffffff06}
+.app-name {display:flex;align-items:center;gap:var(--space-2);font-size:var(--size-section);font-weight:600;letter-spacing:-.035em;color:#f1f2f3}
+.app-name i {color:#d8dce0}
+.app-name i svg {width:24px;height:24px;stroke-width:1.45}
+.toolbar-actions,.footer-actions,.status-block,.field-row,.field {display:flex;align-items:center}
+.toolbar-actions {gap:var(--space-2)}
+.control,.popup select {border:1px solid #555b62;border-radius:var(--radius-control);background:linear-gradient(#484d54,#3d4249);box-shadow:inset 0 1px 0 #ffffff09,0 1px 1px #0002;color:#e2e5e9}
+.control {padding:var(--space-1) var(--space-3);min-height:var(--control-height);font-size:var(--size-body);font-weight:500;white-space:nowrap}
+.control:not(:disabled):hover,.popup select:not(:disabled):hover {background:linear-gradient(#535a61,#444a52);border-color:#737d88}
+.control:disabled {color:#9299a1;background:#33373c;border-color:#45494e;box-shadow:none}
+.toolbar-button {display:flex;align-items:center;gap:var(--space-2);background:linear-gradient(#484d52,#3e4247)}
+.toolbar-button i svg {width:16px;height:16px}
+.toolbar-button[aria-pressed=true] {border-color:#76899e;background:#414c59}
+.toolbar-separator,.status-divider,.detail-separator {width:1px;height:16px;background:#53585e}
+main {display:flex;flex-direction:column;height:clamp(480px,calc(100dvh - 176px),624px);min-width:0;padding:0 var(--page-inset)}
+.pane-heading {display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);padding:var(--space-6) 0 var(--space-5);flex:none}
+h1 {font-size:var(--size-title);letter-spacing:-.035em;line-height:1.17;font-weight:600;color:#f0f1f3}
+#subtitle {font-size:var(--size-caption);color:#a8afb7;line-height:1.35;margin-top:var(--space-1)}
+#slot-block {display:flex;gap:var(--space-3);align-items:center}
+.field-caption,.field {font-size:var(--size-caption);color:var(--muted)}
+.slot-switch,.views {display:inline-flex;align-items:stretch;background:#202328;border:1px solid #454a51;border-radius:var(--radius-group);box-shadow:inset 0 1px 2px #0003;padding:2px}
+.slot-switch button,.views button {white-space:nowrap;font-size:var(--size-body);line-height:18px;min-height:26px;color:#b8bec5;border-radius:var(--radius-control);border:1px solid transparent}
+.slot-switch button {min-width:64px;padding:2px var(--space-3)}
+.slot-switch button[aria-pressed=true] {background:linear-gradient(#a9b9ca,#97aabe);border-color:#bac8d6;color:#172330;font-weight:700;box-shadow:inset 0 1px 0 #ffffff32,0 1px 2px #0005}
+.slot-switch button:hover:not([aria-pressed=true]),.views button:hover:not([aria-pressed=true]) {background:#363b41;color:#f0f2f4}
+#profiles {display:flex;flex:1;min-height:0;padding-bottom:var(--space-4)}
+.canvas {display:flex;flex-direction:column;min-height:0;width:100%;border:1px solid #3c4147;border-radius:var(--radius-panel);background:radial-gradient(ellipse at 51% 47%,#2a2e33,#25292e 66%,#23272c);box-shadow:inset 0 1px 0 #ffffff03}
+.canvas-toolbar {padding:var(--space-4) var(--space-4) 0;display:flex;align-items:center;justify-content:space-between;gap:var(--space-3)}
+.views {background:#202429;border-color:#40454c}
+.views button {display:flex;align-items:center;justify-content:center;gap:var(--space-1);padding:2px var(--space-2)}
+.views button i svg {width:16px;height:14px}
+.views button[aria-pressed=true] {color:#f1f3f5;background:linear-gradient(#515962,#454d55);border-color:#5e6670;box-shadow:0 1px 1px #0003}
+.field {gap:var(--space-2)}
+.popup {position:relative;display:inline-flex;max-width:100%}
+.popup select {appearance:none;-webkit-appearance:none;font-size:var(--size-body);min-height:var(--control-height);width:100%;padding:var(--space-1) var(--space-6) var(--space-1) var(--space-2)}
+.popup select:disabled {color:#a5abb1;background:#33383e;border-color:#474c52;box-shadow:none}
+.popup:after {content:"";pointer-events:none;position:absolute;right:10px;top:50%;width:4px;height:4px;border-right:1.3px solid #c6cbd2;border-bottom:1.3px solid #c6cbd2;transform:translateY(-65%) rotate(45deg)}
+.popup option {background:#33383f;color:#eef0f2}
+.popup.quiet select {border-color:#4a5058;background:#30353b}
+.figure-wrap {display:flex;flex:1;align-items:center;justify-content:center;container-type:size;min-height:0;margin:var(--space-2) var(--space-4) 0}
+.figure-stage {position:relative;flex:none;width:min(100%,calc(100cqh * 2.338),890px);aspect-ratio:760/325}
+.diagram {display:block;overflow:visible;width:100%;height:100%}
+.leads,.trigger-leads {fill:none;stroke:#89959f;stroke-width:.95;stroke-linejoin:round;pointer-events:none}
+.trigger-leads {stroke:#77828d;stroke-width:.8}
+.pins {fill:#d6dde4;stroke:#38414a;stroke-width:1.45;pointer-events:none}
+.pins.secondary {fill:#aebbc8}
+.callout {position:absolute;transform:translate(-50%,-50%);line-height:1.2;text-align:left;width:clamp(56px,8.5vw,95px);margin-top:-10px}
+.callout-name {display:block;font-size:var(--size-body);font-weight:600;letter-spacing:.01em;margin:0 0 var(--space-1) 0;color:#d8dde3}
+.callout .popup {width:100%}
+.callout select {font-size:var(--size-value);font-variant-numeric:tabular-nums}
+.callout.active .callout-name {color:#bed8f2}
+.paddle-hit,.shoulder-shape,.rear-trigger {cursor:pointer}
+.paddle-hit:hover,.paddle-hit.active,.rear-trigger:hover,.shoulder-shape:hover,.shoulder-shape.active {stroke:#c1d8ed;fill:#5b738b}
+.trigger-tag,.shoulder-key {position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;gap:var(--space-1);min-height:28px;padding:2px var(--space-2);color:#b4bdc7;background:#282d32;border:1px solid #505861;border-radius:var(--radius-control);font-size:var(--size-caption)}
+.trigger-tag b,.shoulder-key b {color:#e0e6ed;font-size:var(--size-caption);font-weight:600}
+.trigger-tag.left {left:12%;top:13.23%}
+.trigger-tag.right {left:88%;top:13.23%}
+.trigger-tag:hover,.shoulder-key:hover,.shoulder-key[aria-pressed=true] {background:#394654;border-color:#849bb0;color:#d7e5f1}
+.shoulder-key {min-height:var(--control-height)}
+.face-hit {position:absolute;transform:translate(-50%,-50%);height:8.4%;width:3.6%;min-width:24px;min-height:24px;padding:0;border:1px solid transparent;border-radius:50%;display:grid;place-items:center;color:#d8dee4;font-size:var(--size-caption);font-weight:600;line-height:1}
+.face-hit:hover,.face-hit.active {border-color:#a1bed7;background:#718fa855;color:#f2f7fa}
+.face-hit[data-key="LB"],.face-hit[data-key="RB"] {font-size:var(--size-caption);border-radius:var(--radius-control);line-height:1.1;height:5.5%}
+.figure-foot {display:flex;align-items:center;justify-content:center;min-height:56px;gap:var(--space-3);padding:var(--space-2) var(--space-4) var(--space-3)}
+.field-row {gap:var(--space-3);justify-content:center;flex-wrap:wrap}
+.detail-name {font-size:var(--size-value);font-weight:600}
+#axis-detail {font-size:var(--size-body);color:var(--muted)}
+.link-control {display:flex;align-items:center;gap:var(--space-1);color:var(--blue);font-size:var(--size-body)}
+.link-control:hover {color:#cfdfef}
+.link-control i svg {width:14px;height:14px}
+#action-bar {min-height:calc(var(--control-height) + 2 * var(--space-2) + 1px);border-top:1px solid #171a1e;background:linear-gradient(#303439,#2d3035);box-shadow:inset 0 1px 0 #41454a;display:flex;align-items:center;padding:var(--space-2) var(--page-inset);gap:var(--space-3)}
+.status-block,.footer-actions {gap:var(--space-2)}
+.footer-actions {margin-left:auto;gap:var(--space-2)}
+.device-status {display:inline-flex;align-items:center;gap:var(--space-1);color:#b8bfc7;font-size:var(--size-caption)}
+.device-status i svg {width:14px;height:14px}
+.device-status b {font-weight:400;color:#7e8893}
+.save-status {color:var(--muted);font-size:var(--size-caption)}
+.save-status.changed {color:#c0d6ec}
+.status-divider {background:#4a5158;height:12px}
+.subtle {background:transparent;border-color:transparent;box-shadow:none}
+.subtle:disabled {background:transparent;border-color:transparent;color:#939aa2}
+.control.default:not(:disabled) {background:linear-gradient(#a6bacd,#8ea7be);border-color:#b7c7d6;color:#172635;font-weight:600}
+.help {border-radius:50%;width:24px;height:24px;min-width:24px;line-height:16px;padding:0;color:#b8bfc7;border:1px solid #636a72;font-size:var(--size-caption)}
+.help:hover {color:white;border-color:#aeb6c0}
+#action-bar.monitor .help {margin-left:auto}
+#tester {overflow:auto;min-height:0;padding:0 0 var(--space-4);scrollbar-width:thin;scrollbar-color:#606a75 transparent}
+dialog {background:#30353a;color:var(--ink);border:1px solid #5c646d;border-radius:var(--radius-panel);box-shadow:0 15px 65px #0007;width:min(400px,calc(100vw - 32px));padding:var(--space-6)}
+dialog::backdrop {background:#11151ab5}
+dialog h2 {font-size:var(--size-dialog);font-weight:600;letter-spacing:-.025em;margin:0 0 var(--space-2)}
+dialog p {font-size:var(--size-body);color:#b8c0c9;line-height:1.55;margin:var(--space-3) 0}
+.dialog-sub {margin-top:0}
+.dialog-actions {display:flex;justify-content:flex-end;gap:var(--space-2);margin-top:var(--space-4)}
+.review-row {display:grid;grid-template-columns:1fr auto 16px auto;gap:var(--space-2);align-items:center;font-size:var(--size-value);border-top:1px solid #4b5158;padding:var(--space-2) 0}
+.review-row del {color:#a5adb6}
+.review-row strong {font-weight:600}
+.toast {position:fixed;bottom:var(--space-4);left:50%;transform:translateX(-50%);border-radius:var(--radius-control);background:#d9e1e8;color:#253240;font-size:var(--size-body);padding:var(--space-2) var(--space-4);box-shadow:0 3px 15px #0005;opacity:0;pointer-events:none;z-index:5}
+.toast.show {opacity:1}
+@media (prefers-reduced-motion:no-preference) {
+ .figure-stage.reveal {animation:appear .2s ease-out}
+ @keyframes appear {from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+}
+@media (max-width:800px) {
+  :root {--page-inset:var(--space-4)}
+  body {padding:var(--space-4)}
+  main {height:clamp(464px,calc(100dvh - 144px),624px)}
+  .pane-heading {padding:var(--space-5) 0 var(--space-4)}
+  .slot-switch button {min-width:52px}
+}
+@media (max-width:620px) {
+  body {display:block;padding:0;background:#25282c}
+  .window {min-height:100dvh;border:0;border-radius:0;box-shadow:none;display:flex;flex-direction:column}
+  .toolbar {min-height:52px;height:auto;padding-block:var(--space-2);gap:var(--space-2)}
+  .app-name {font-size:var(--size-value)}
+  .app-name i svg {width:20px;height:20px}
+  .toolbar-actions {gap:var(--space-1)}
+  .toolbar-separator {display:none}
+  .toolbar-button {gap:var(--space-1);padding-inline:var(--space-2);font-size:var(--size-caption)}
+  main {height:auto}
+  .pane-heading {flex-wrap:wrap;gap:var(--space-3);padding:var(--space-4) 0}
+  #slot-block {flex-wrap:wrap;gap:var(--space-2)}
+  .slot-switch button {min-width:48px;padding-inline:var(--space-2)}
+  .canvas-toolbar {padding:var(--space-3) var(--space-3) 0;flex-wrap:wrap;gap:var(--space-2)}
+  .views button,.field {gap:var(--space-1)}
+  .views button {font-size:var(--size-caption)}
+  .figure-wrap {container-type:normal;margin:var(--space-4) var(--space-2) 0;min-height:176px}
+  .figure-stage {width:100%}
+  .figure-foot {flex-wrap:wrap;gap:var(--space-2);padding:var(--space-2) var(--space-3) var(--space-3)}
+  .callout {width:clamp(52px,13vw,72px)}
+  .trigger-tag,.shoulder-key {padding-inline:var(--space-1)}
+  .trigger-tag span,.shoulder-key span {display:none}
+  .field-row {gap:var(--space-2)}
+  #action-bar {margin-top:auto;flex-wrap:wrap;gap:var(--space-2)}
+  .footer-actions {gap:var(--space-1)}
+  #tester {overflow:visible}
+}
+@media (max-width:420px) {
+  .toolbar-button i,.views button i {display:none}
+  .status-block {flex:1 1 100%;flex-wrap:wrap}
+  .footer-actions {margin-left:0}
+  #action-bar .help {margin-left:auto}
+}
+.travel {display:flex;align-items:center;gap:var(--space-2)}
+.travel input {width:86px;height:18px;margin:0;appearance:none;-webkit-appearance:none;background:none;cursor:pointer}
+.travel input::-webkit-slider-runnable-track {height:4px;border-radius:var(--radius-control);background:linear-gradient(to right,#94adc5 var(--amount,0%),#515b65 var(--amount,0%))}
+.travel input::-webkit-slider-thumb {appearance:none;-webkit-appearance:none;height:12px;width:12px;margin-top:-4px;background:#c5d0db;border:1px solid #9ba9b7;border-radius:50%}
+.travel input::-moz-range-track {height:4px;background:#515b65}
+.travel input::-moz-range-progress {background:#94adc5}
+.travel input::-moz-range-thumb {height:12px;width:12px;border-radius:50%;background:#c5d0db}
+.travel output {min-width:32px;text-align:right;font-variant-numeric:tabular-nums;color:#d6dfe8}
+@media(max-width:620px) {.travel input {width:57px}.travel output {min-width:26px}}
+
+#tester .mon-heading {display:flex;align-items:center;justify-content:space-between;gap:var(--space-3)}
+#tester h2,#tester summary {color:var(--ink);font-size:var(--size-section);font-weight:600;line-height:1.25;letter-spacing:-.015em}
+#tester .mon-hint,#tester .mon-last {color:var(--muted);font-size:var(--size-caption);line-height:1.5}
+#tester .mon-state {color:var(--muted);font-size:var(--size-body);line-height:1.5}
+#tester .mon-sources,#tester .mon-keyboard {padding-bottom:var(--space-4);border-bottom:1px solid var(--line)}
+#tester .mon-source-grid,#tester .mon-trigger-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-6);margin:var(--space-3) 0 0}
+#tester .mon-source-grid div {display:flex;align-items:baseline;gap:var(--space-2)}
+#tester .mon-source-grid dt {color:var(--muted);font-size:var(--size-body)}
+#tester .mon-source-grid dd {margin:0;font-size:var(--size-body);font-variant-numeric:tabular-nums}
+#mon-expected-title {margin:var(--space-4) 0 var(--space-2);font-size:var(--size-caption);font-weight:500;color:var(--muted)}
+#tester .mon-values {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#292e34;border:1px solid var(--line);border-radius:var(--radius-panel);margin:0}
+#tester .mon-values div {display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--space-1) var(--space-2);padding:var(--space-3) var(--space-4)}
+#tester .mon-values div + div {border-left:1px solid var(--line)}
+#tester .mon-values dt {font-size:var(--size-caption);color:var(--muted)}
+#tester .mon-values dd {display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-2);margin:0;font-size:var(--size-value);font-weight:600}
+#tester .mon-values small {color:var(--blue);font-size:var(--size-caption)}
+#tester .mon-hint,#tester .mon-last {margin:var(--space-2) 0 0}
+#tester .mon-keyboard {padding-top:var(--space-4)}
+#tester .mon-key-grid {display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--space-1);list-style:none;padding:0;margin:var(--space-2) 0 0}
+#tester .mon-key {display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-1);min-width:0;padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-control);background:#292e34}
+#tester .mon-key b {font-size:var(--size-body);font-weight:600}
+#tester .mon-key small {font-size:var(--size-caption);color:var(--muted);font-variant-numeric:tabular-nums}
+#tester .mon-key.mon-recent {border-color:#8aa4bb;background:#354452}
+#tester .mon-triggers {margin-top:var(--space-4)}
+#tester summary {display:flex;align-items:center;gap:var(--space-2);width:fit-content;padding:var(--space-1) 0;cursor:pointer;list-style:none}
+#tester summary::-webkit-details-marker {display:none}
+#tester summary svg {display:block;width:12px;height:12px}
+#tester .expanded-marker,#tester details[open] .collapsed-marker {display:none}
+#tester details[open] .expanded-marker {display:inline-flex}
+#tester summary:focus-visible {outline:2px solid var(--blue);outline-offset:var(--space-1);border-radius:var(--radius-control)}
+#tester .mon-sim-row {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-3)}
+#tester .mon-sim-row label {display:flex;align-items:center;gap:var(--space-2);font-size:var(--size-body)}
+#tester .mon-sim-row .mon-reset {margin-left:auto}
+#tester .mon-axis {display:grid;gap:var(--space-1);font-size:var(--size-body)}
+#tester .mon-axis-heading {display:flex;align-items:baseline;justify-content:space-between}
+#tester .mon-axis output {font-size:var(--size-caption);font-variant-numeric:tabular-nums}
+#tester .mon-axis input {--amount:0%;appearance:none;-webkit-appearance:none;width:100%;height:24px;border:0;border-radius:var(--radius-control);margin:0;background:transparent;cursor:pointer}
+#tester .mon-axis input::-webkit-slider-runnable-track {height:4px;border-radius:var(--radius-control);background:linear-gradient(to right,#94adc5 var(--amount),#515b65 var(--amount))}
+#tester .mon-axis input::-webkit-slider-thumb {appearance:none;-webkit-appearance:none;margin-top:-4px;width:12px;height:12px;border-radius:50%;background:#c5d0db;border:1px solid #9ba9b7}
+#tester .mon-axis input::-moz-range-track {height:4px;border-radius:var(--radius-control);background:#515b65}
+#tester .mon-axis input::-moz-range-progress {height:4px;background:#94adc5}
+#tester .mon-axis input::-moz-range-thumb {width:12px;height:12px;border-radius:50%;background:#c5d0db;border:1px solid #9ba9b7}
+@media(max-width:800px) {
+  #tester .mon-key-grid {grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(max-width:620px) {
+  #tester .mon-source-grid,#tester .mon-trigger-grid {gap:var(--space-3)}
+  #tester .mon-values {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #tester .mon-values div:nth-child(3) {border-left:0}
+  #tester .mon-values div:nth-child(n+3) {border-top:1px solid var(--line)}
+  #tester .mon-values div {padding:var(--space-2) var(--space-3)}
+  #tester .mon-key-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:380px) {
+  #tester .mon-source-grid div {display:block}
+  #tester .mon-sim-row .mon-reset {margin-left:0}
+}
+</style>
+<style id="profile-behavior">
+.profile-context,.demo-option {display:flex;align-items:center;gap:var(--space-2,8px)}
+.profile-context {justify-content:flex-end;flex-wrap:wrap}
+#edit-context {color:var(--muted);font-size:var(--size-caption,12px)}
+#slot-3 {position:relative}
+#slot-draft {position:absolute;top:4px;right:4px;width:6px;height:6px;background:var(--blue);border-radius:50%}
+#slot-3[aria-pressed="true"] #slot-draft {background:#25394c}
+.static-assignment {display:inline-flex;align-items:center;min-height:var(--control-height,32px);color:var(--ink);font-size:var(--size-value,14px);font-variant-numeric:tabular-nums}
+.callout .static-assignment {min-height:var(--space-6,24px)}
+@media (min-width:621px) {
+  #rear-stage.view-only .callout {width:max-content}
+  #rear-stage.view-only .callout-name {margin-inline:0}
+  #rear-stage.view-only :is(#callout-P1,#callout-P2) {left:calc(14.6053% - var(--space-2,8px))!important;transform:translate(-100%,-50%);text-align:right}
+  #rear-stage.view-only :is(#callout-P3,#callout-P4) {left:calc(85.3947% + var(--space-2,8px))!important;transform:translate(0,-50%)}
+}
+.callout .mapping-change {position:absolute;left:0;top:calc(100% + var(--space-1,4px));white-space:nowrap}
+.mapping-change {font-size:var(--size-caption,12px);line-height:1.3;color:#c2d8eb;font-variant-numeric:tabular-nums}
+.mapping-arrow {color:var(--muted);font-size:var(--size-value,14px)}
+#rear-stage .leads .tracked {stroke:#c2d8ed;stroke-width:2}
+#rear-stage .pins .tracked {fill:#d6e8fa;stroke:#374655;stroke-width:2;r:4px}
+#rear-stage .paddle-hit.active,#rear-stage .paddle-hit.pending {fill:#7693a9;stroke:#dbecf7;stroke-width:3.6}
+.face-hit .compact-name {display:none}
+.face-hit[data-key^="D-pad"] .key-mark {font-size:var(--size-caption,12px)}
+.demo-option {margin-block:var(--space-4,16px);font-size:var(--size-body,13px);color:var(--ink);line-height:1.4}
+.demo-option input {width:16px;height:16px;margin:0;flex:none}
+@media (max-width:620px) {
+  .profile-context {gap:var(--space-1,4px)}
+  #edit-context {font-size:var(--size-caption,12px)}
+  #front-stage:not([hidden]) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-2,8px);width:100%;height:auto;aspect-ratio:auto;padding:var(--space-2,8px)}
+  #front-stage .diagram {display:none}
+  #front-stage .face-hit {position:static;transform:none;width:100%;height:auto;min-height:var(--control-height,32px);padding:var(--space-1,4px);font-size:var(--size-body,13px);line-height:1.25;border:1px solid #454c54;background:#30363c;border-radius:var(--radius-control,4px)}
+  #front-stage .face-hit.active {border-color:#a1bed7;background:#42525f}
+  #front-stage .face-hit .compact-name {display:block}
+  #front-stage .face-hit .key-mark {display:none}
+  #front-fields.field-row {flex-wrap:wrap}
+  #front-fields .field {gap:var(--space-1,4px)}
+  #front-fields .field:first-child,#front-fields .mapping-arrow {display:none}
+  #rear-stage:not([hidden]) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--space-2,8px) var(--space-4,16px);width:100%;height:auto;aspect-ratio:auto;padding:0 var(--space-2,8px)}
+  #rear-stage .diagram {grid-column:1/-1;width:100%;height:clamp(108px,30vw,168px)}
+  #rear-stage .leads,#rear-stage .pins,#rear-stage .trigger-leads,#rear-stage .trigger-tag {display:none}
+  #rear-stage .callout {position:static;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--space-1,4px) var(--space-2,8px);transform:none;width:auto;margin:0}
+  #callout-P1 {grid-area:2 / 1}
+  #callout-P2 {grid-area:3 / 1}
+  #callout-P3 {grid-area:2 / 2}
+  #callout-P4 {grid-area:3 / 2}
+  #rear-stage .callout-name {font-size:var(--size-body,13px);margin:0}
+  #rear-stage .callout select {min-height:var(--control-height,32px);font-size:var(--size-value,14px)}
+  #rear-stage .callout .mapping-change {position:static;grid-column:2;white-space:normal}
+}
+@media (max-width:420px) {#front-stage:not([hidden]) {grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head>
+<body>
+<div class="window">
+  <header class="toolbar"><div class="app-name"><i data-icon="controller"></i>Elite Studio</div>
+    <div class="toolbar-actions"><button id="monitor-link" class="control toolbar-button" onclick="toggleMonitor()"><i data-icon="monitor"></i><span>Input Monitor</span></button>
+    <div class="toolbar-separator"></div><button class="control toolbar-button" id="read" onclick="studio.read()"><i data-icon="read"></i><span>Read from USB</span></button></div>
+  </header>
+  <main>
+    <div class="pane-heading"><div class="device-heading"><h1 id="heading">Elite Series 2</h1><p id="subtitle">Xbox Wireless Controller</p></div>
+      <div id="slot-block"><span class="field-caption">Viewing slot</span><div class="slot-switch" role="group" aria-label="Slot to view"><button id="slot-1" onclick="selectSlot(1)" aria-label="Slot 1, view only">Slot 1</button><button id="slot-2" onclick="selectSlot(2)" aria-label="Slot 2, view only">Slot 2</button><button id="slot-3" onclick="selectSlot(3)" aria-label="Slot 3">Slot 3<span id="slot-draft" hidden aria-hidden="true"></span></button></div></div>
+    </div>
+    <section id="profiles" aria-label="Profile settings">
+      <div class="canvas">
+        <div class="canvas-toolbar"><div class="views" role="group" aria-label="Controller view"><button id="front" onclick="changeView('buttons')"><i data-icon="face"></i>Front</button><button id="top" onclick="changeView('shoulders')"><i data-icon="edge"></i>Top</button><button id="rear" onclick="changeView('paddles')"><i data-icon="back"></i>Rear</button></div>
+          <div class="profile-context"><label class="field" id="layer-field">Layer <span class="popup quiet"><select id="layer" aria-label="Profile layer" onchange="studio.layer(this.value)"><option value="standard">Standard</option><option value="shift">Shift</option></select></span></label><span id="edit-context" hidden></span></div></div>
+        <div class="figure-wrap">
+          <div class="figure-stage" id="rear-stage" aria-label="Rear paddles and triggers">
+            <svg class="diagram" viewBox="0 0 760 325" aria-hidden="true">
+              <svg x="167" y="14" width="426" height="294" viewBox="0 0 808 558">
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- The shell includes the curved lower lip between the grips. -->
+    <path id="rear-shell" fill="#3c434b" stroke="#a9b2ba" stroke-width="3.2" d="M84 552c-22 0-42-12-55-28C8 497 4 463 6 424c3-63 14-107 30-155l62-161c3-11 11-22 23-34l17-32 19-22c13-8 30-11 45-8 16-3 37-9 53-7 17 1 29 11 41 16h217c12-5 24-15 41-16 16-2 37 4 53 7 15-3 32 0 45 8l19 22 17 32c12 12 20 23 23 34l62 161c16 48 27 92 30 155 2 39-2 73-23 100-13 16-33 28-55 28-14-2-27-18-40-33l-78-100c-11-14-25-25-43-29-23-5-53-4-76-4H320c-23 0-53-1-76 4-18 4-32 15-43 29l-78 100c-13 15-26 31-39 33Z"/>
+    <!-- Shoulder housings and USB port -->
+    <path fill="#2e343b" stroke="#818b94" stroke-width="2" d="M140 46c21-17 47-28 75-34 21-6 40-9 55-3l26 14h216l26-14c15-6 34-3 55 3 28 6 54 17 75 34l14 36-109-30H235L126 82Z"/>
+    <path fill="#343a41" stroke="#727c84" stroke-width="2" d="M296 23h216c7 8 9 16 9 28H287c0-12 2-20 9-28Z"/>
+    <rect x="383" y="28" width="42" height="6" rx="3" fill="#20262c" stroke="#8c959e" stroke-width="1.6"/>
+    <!-- Broad back plate; the paired indents enclose the trigger stops. -->
+    <path fill="#343a41" stroke="#737d86" stroke-width="2.35" d="M235 51h338c32 27 77 45 119 53 2 20 0 44-5 60-2 10-8 15-17 18l-65 21c-6 2-8 6-8 13v43c0 8-3 12-11 13-12 2-26-3-38-4h-34c-9 0-14 6-14 14v19l-1 17c0 9 5 15 13 17l44 7 4 47c-15-3-34-3-56-3H304c-22 0-41 0-56 3l4-47 44-7c8-2 13-8 13-17l-1-17v-19c0-8-5-14-14-14h-34c-12 1-26 6-38 4-8-1-11-5-11-13v-43c0-7-2-11-8-13l-65-21c-9-3-15-8-17-18-5-16-7-40-5-60 42-8 87-26 119-53Z"/>
+    <path id="rear-RT" fill="#484f57" stroke="#99a3ad" stroke-width="2.1" d="M122 83c6-16 15-38 24-51 9-14 24-20 46-20 6 0 9 3 11 8l9 47c-24 12-55 22-79 24-9 0-12-3-11-8Z"/>
+    <path id="rear-LT" fill="#484f57" stroke="#99a3ad" stroke-width="2.1" d="M686 83c-6-16-15-38-24-51-9-14-24-20-46-20-6 0-9 3-11 8l-9 47c24 12 55 22 79 24 9 0 12-3 11-8Z"/>
+    <path fill="none" stroke="#657079" stroke-width="1.7" d="M110 102c42-4 91-22 125-49m338 0c34 27 83 45 125 49M235 34v16m338-16v16"/>
+    <!-- Trigger stops and their three detents -->
+    <g fill="#252b31" stroke="#84909a" stroke-width="1.9">
+      <rect x="222" y="206" width="22" height="50" rx="10"/><rect x="564" y="206" width="22" height="50" rx="10"/>
+    </g>
+    <g stroke="#78838d" stroke-width="3" fill="none">
+      <path d="M256 209h23m-23 18h15m-15 19h5m291-37h-23m23 18h-15m15 19h-5"/>
+    </g>
+    <g fill="#7c8690">
+      <rect x="335" y="242" width="27" height="5" rx="2.5"/><circle cx="380" cy="244.5" r="2.6"/><circle cx="404" cy="244.5" r="2.6"/><circle cx="428" cy="244.5" r="2.6"/><rect x="446" y="242" width="27" height="5" rx="2.5"/>
+      <rect x="386" y="312" width="36" height="5" rx="2.5"/>
+    </g>
+    <g fill="#626c76" stroke="#c2cbd3" stroke-width="2.8">
+      <path id="paddle-P1" d="M300 270c5 0 8 4 8 9v15c0 5-3 8-8 8h-37c-16 0-31 7-43 16-4 3-8 1-9-3-3-11-1-22 4-30 6-10 17-14 31-15Z"/>
+      <path id="paddle-P2" d="M300 310c5 0 8 3 8 9v13c0 5-3 9-8 9h-33c-11 0-19 4-24 13-6 11-9 27-13 40-5 17-9 28-15 34-4 4-10 3-12-3-5-12-3-28 1-44l12-40c7-23 20-31 43-31Z"/>
+      <path id="paddle-P3" d="M508 270c-5 0-8 4-8 9v15c0 5 3 8 8 8h37c16 0 31 7 43 16 4 3 8 1 9-3 3-11 1-22-4-30-6-10-17-14-31-15Z"/>
+      <path id="paddle-P4" d="M508 310c-5 0-8 3-8 9v13c0 5 3 9 8 9h33c11 0 19 4 24 13 6 11 9 27 13 40 5 17 9 28 15 34 4 4 10 3 12-3 5-12 3-28-1-44l-12-40c-7-23-20-31-43-31Z"/>
+    </g>
+  </g>
+</svg>
+              <g class="leads"><path d="M 111 107 H 239 L 297 165 H 309"/><path d="M 111 220 H 241 L 269 192 H 290"/><path d="M 649 107 H 521 L 463 165 H 451"/><path d="M 649 220 H 519 L 491 192 H 470"/></g>
+              <g class="pins"><circle cx="309" cy="165" r="3.2"/><circle cx="290" cy="192" r="3.2"/><circle cx="451" cy="165" r="3.2"/><circle cx="470" cy="192" r="3.2"/></g>
+              <g class="trigger-leads"><path d="M130 43 H221 L239 38 H259"/><path d="M630 43 H539 L521 38 H501"/></g>
+              <g class="pins secondary"><circle cx="259" cy="38" r="2.4"/><circle cx="501" cy="38" r="2.4"/></g>
+            </svg>
+            <label class="callout" style="left:12%;top:32.9%"><span class="callout-name">P1</span><span class="popup"><select id="mapping-P1" aria-label="P1 assignment"></select></span></label><label class="callout" style="left:12%;top:67.7%"><span class="callout-name">P2</span><span class="popup"><select id="mapping-P2" aria-label="P2 assignment"></select></span></label><label class="callout" style="left:88%;top:32.9%"><span class="callout-name">P3</span><span class="popup"><select id="mapping-P3" aria-label="P3 assignment"></select></span></label><label class="callout" style="left:88%;top:67.7%"><span class="callout-name">P4</span><span class="popup"><select id="mapping-P4" aria-label="P4 assignment"></select></span></label>
+            <button class="trigger-tag left" onclick="chooseShoulder('RT')" aria-label="Inspect right trigger, RT" title="Inspect right trigger"><b>RT</b><span>Trigger</span></button>
+            <button class="trigger-tag right" onclick="chooseShoulder('LT')" aria-label="Inspect left trigger, LT" title="Inspect left trigger"><b>LT</b><span>Trigger</span></button>
+          </div>
+          <div id="top-stage" class="figure-stage" hidden aria-label="Shoulder buttons and triggers">
+            <svg class="diagram" viewBox="0 0 760 325" aria-hidden="true">
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <!-- The shoulder bridge sits behind the upper rim of the faceplate. -->
+    <path id="top-shell" d="M129 174c2-23 11-40 26-52l28-25c9-8 21-11 34-9l64 12c13 3 25 5 40 5h118c15 0 27-2 40-5l64-12c13-2 25 1 34 9l28 25c15 12 24 29 26 52l3 45c1 13-4 25-14 31-9 5-21 6-34 2l-58-18c-27-8-52-10-75-9H307c-23-1-48 1-75 9l-58 18c-13 4-25 3-34-2-10-6-15-18-14-31Z" fill="#292f34" stroke="#9aa4ae" stroke-width="1.85"/>
+    <path d="M135 171c18-11 51-19 81-24 35-6 64-8 99-8h130c35 0 64 2 99 8 30 5 63 13 81 24l5 39c-21-13-45-24-70-32-24-8-44-11-66-11H266c-22 0-42 3-66 11-25 8-49 19-70 32Z" fill="#383e44" stroke="#68717b" stroke-width="1.25"/>
+    <!-- USB-C and the recessed pair button are integral to the stationary bridge. -->
+    <path d="M296 107c6 2 14 3 22 3h124c8 0 16-1 22-3l12 32c-15 4-31 5-47 5h-98c-16 0-32-1-47-5Z" fill="#343a40" stroke="#707984" stroke-width="1.25"/>
+    <rect x="365" y="119" width="30" height="10" rx="4.7" fill="#171c20" stroke="#97a2aa" stroke-width="1.35"/>
+    <path d="M372 124.8h16" stroke="#84909a" stroke-width="1.5"/>
+    <rect x="328" y="118.7" width="12" height="7.5" rx="3.6" fill="#252a2e" stroke="#89939d" stroke-width="1.15"/>
+    <!-- Upper row: independent analog trigger caps. Lower row: bumper actuators. -->
+    <g fill="#40474e" stroke="#a5aeb7" stroke-width="1.7">
+      <path id="shoulder-LT" d="M145 151c3-18 10-37 22-56 7-11 15-21 24-26 6-4 12-5 18-4l20 5c5 1 8 4 9 9l6 26c1 4-1 7-5 9l-49 20c-16 7-30 14-40 20-3 2-5 1-5-3Z"/>
+      <path id="shoulder-RT" transform="translate(760 0) scale(-1 1)" d="M145 151c3-18 10-37 22-56 7-11 15-21 24-26 6-4 12-5 18-4l20 5c5 1 8 4 9 9l6 26c1 4-1 7-5 9l-49 20c-16 7-30 14-40 20-3 2-5 1-5-3Z"/>
+    </g>
+    <g fill="#363d43" stroke="#9aa4ae" stroke-width="1.55">
+      <path id="shoulder-LB" d="M139 163c8-7 22-15 40-23 30-14 62-26 94-36 7-2 13-2 18-1l-9 34c-1 5-5 9-10 10-26 6-50 13-73 23-24 10-45 20-61 31-4 3-7 1-7-3l2-22c0-6 2-10 6-13Z"/>
+      <path id="shoulder-RB" transform="translate(760 0) scale(-1 1)" d="M139 163c8-7 22-15 40-23 30-14 62-26 94-36 7-2 13-2 18-1l-9 34c-1 5-5 9-10 10-26 6-50 13-73 23-24 10-45 20-61 31-4 3-7 1-7-3l2-22c0-6 2-10 6-13Z"/>
+    </g>
+    <!-- The narrow visible edge of the front shell establishes orientation. -->
+    <g fill="none" stroke="#646e78" stroke-width="1.1" pointer-events="none">
+      <path d="M132 212c36-22 81-41 126-51 15-3 27-5 38-5h168c11 0 23 2 38 5 45 10 90 29 126 51"/>
+      <path d="M165 248c19-13 35-22 48-26m382 26c-19-13-35-22-48-26"/>
+    </g>
+    <path d="M322 172c11 1 24 2 38 2h40c14 0 27-1 38-2" fill="none" stroke="#58616a" stroke-width="1" pointer-events="none"/>
+  </g>
+
+              <g class="leads"><path id="lead-LT" d="M109 72 H155 L182 99 H198"/><path d="M109 211 H142 L186 151 H201"/><path id="lead-RT" d="M651 72 H605 L578 99 H562"/><path d="M651 211 H618 L574 151 H559"/></g>
+              <g class="pins"><circle id="pin-LT" cx="198" cy="99" r="3"/><circle cx="201" cy="151" r="3"/><circle id="pin-RT" cx="562" cy="99" r="3"/><circle cx="559" cy="151" r="3"/></g>
+            </svg><button class="shoulder-key" id="edit-LT" aria-label="Left trigger, LT" style="left:12%;top:22.15%" onclick="chooseShoulder('LT')"><b>LT</b><span>Trigger</span></button><button class="shoulder-key" id="edit-RT" aria-label="Right trigger, RT" style="left:88%;top:22.15%" onclick="chooseShoulder('RT')"><b>RT</b><span>Trigger</span></button><button class="shoulder-key" id="edit-LB" aria-label="Left bumper, LB" style="left:12%;top:64.92%" onclick="chooseShoulder('LB')"><b>LB</b><span>Bumper</span></button><button class="shoulder-key" id="edit-RB" aria-label="Right bumper, RB" style="left:88%;top:64.92%" onclick="chooseShoulder('RB')"><b>RB</b><span>Bumper</span></button>
+          </div>
+          <div id="front-stage" class="figure-stage" role="group" hidden aria-label="Controller inputs. Use the arrow keys to choose an input.">
+            <svg class="diagram" viewBox="0 0 760 325" aria-hidden="true"><svg x="167" y="14" width="426" height="298" viewBox="0 0 819 573">
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path id="front-shell" fill="#3d454e" stroke="#a9b2ba" stroke-width="3.2" d="M87 567c-33-7-59-25-70-54C3 480 3 443 7 403c8-82 32-170 65-257 14-37 28-60 53-79l10-18c9-14 31-23 59-31 37-11 58-15 71-11 12 4 22 13 34 15h220c12-2 22-11 34-15 13-4 34 0 71 11 28 8 50 17 59 31l10 18c25 19 39 42 53 79 33 87 57 175 65 257 4 40 4 77-10 110-11 29-37 47-70 54-13 0-32-18-48-39l-67-84c-17-20-27-29-44-32-14-3-29-3-46-3H292c-17 0-32 0-46 3-17 3-27 12-44 32l-67 84c-16 21-35 39-48 39Z"/>
+    <g fill="#464e57" stroke="#9aa4ad" stroke-width="2">
+      <path id="front-LB" d="M126 68c11-24 19-32 46-42 33-13 67-21 83-21 19 0 29 15 44 17l-2 15c-19 0-27-1-43-3-29-5-58 4-97 20Z"/>
+      <path fill="#30373e" stroke="#76818b" d="M299 22h220l2 15H297Z"/>
+      <path id="front-RB" d="M519 22c15-2 25-17 44-17 16 0 50 8 83 21 27 10 35 18 46 42l-31-14c-39-16-68-25-97-20-16 2-24 3-43 3Z"/>
+    </g>
+    <path fill="#343b43" stroke="#7a858f" stroke-width="2.15" d="M241 409c3-10-1-20-8-29L91 226c-11-12-16-24-14-40 5-37 15-69 32-94 13-20 29-32 52-41 26-10 59-20 85-19 11 0 22 3 33 3h260c11 0 22-3 33-3 26-1 59 9 85 19 23 9 39 21 52 41 17 25 27 57 32 94 2 16-3 28-14 40L585 380c-7 9-11 19-8 29-19-3-33-4-52-4H293c-19 0-33 1-52 4Z"/>
+    <path fill="none" stroke="#65717b" stroke-width="1.8" d="M250 36c13 3 19 10 28 20l38 40c18 19 27 22 48 22h91c21 0 30-3 48-22l38-40c9-10 15-17 28-20M299 23v11m220-11v11"/>
+    <circle cx="409" cy="77" r="30" fill="#454d55" stroke="#8c97a1" stroke-width="2.25"/>
+    <!-- Analog sticks -->
+    <g fill="#282e35" stroke="#77838e" stroke-width="2.3">
+      <circle cx="198" cy="160" r="61"/><circle cx="516" cy="284" r="61"/>
+    </g>
+    <g fill="#424a53" stroke="#95a0ab" stroke-width="2.2">
+      <circle cx="198" cy="160" r="46"/><circle cx="516" cy="284" r="46"/>
+    </g>
+    <g fill="none" stroke="#67737e" stroke-width="1.9">
+      <circle cx="198" cy="160" r="32"/><circle cx="516" cy="284" r="32"/>
+    </g>
+    <!-- Faceted, circular D-pad -->
+    <circle cx="300" cy="294" r="67" fill="#4a535d" stroke="#9aa4ad" stroke-width="2.4"/>
+    <path fill="#3f4750" d="M276 271h48v48h-48z"/>
+    <path fill="none" stroke="#78838d" stroke-width="1.7" d="M237 271h126m-126 48h126m-87-87v125m48-125v125"/>
+    <!-- Menu controls and profile indicators -->
+    <g fill="#414a53" stroke="#8c97a1" stroke-width="2">
+      <circle cx="349" cy="160" r="18"/><circle cx="470" cy="160" r="18"/><rect x="391" y="194" width="37" height="18" rx="9"/>
+    </g>
+    <g stroke="#a0aab4" stroke-width="2" fill="none">
+      <path d="M341 155h12v8h-12zM345 159h12v8h-12zM462 155h16m-16 5h16m-16 5h16"/>
+    </g>
+    <g fill="#78848f"><rect x="400" y="277" width="19" height="4" rx="2"/><rect x="400" y="291" width="19" height="4" rx="2"/><rect x="400" y="305" width="19" height="4" rx="2"/></g>
+    <!-- Face buttons -->
+    <g fill="#48525c" stroke="#a3adb7" stroke-width="2.5">
+      <circle cx="622" cy="106" r="27"/><circle cx="566" cy="160" r="27"/><circle cx="678" cy="164" r="27"/><circle cx="622" cy="218" r="27"/>
+    </g>
+  </g>
+</svg></svg>
+            <button class="face-hit" data-key="A" onclick="chooseButton(this.dataset.key)" aria-label="Select A" style="left:64.544%;top:39.192%">A</button><button class="face-hit" data-key="B" onclick="chooseButton(this.dataset.key)" aria-label="Select B" style="left:68.376%;top:30.551%">B</button><button class="face-hit" data-key="X" onclick="chooseButton(this.dataset.key)" aria-label="Select X" style="left:60.711%;top:29.911%">X</button><button class="face-hit" data-key="Y" onclick="chooseButton(this.dataset.key)" aria-label="Select Y" style="left:64.544%;top:21.270%">Y</button><button class="face-hit" data-key="LB" onclick="chooseButton(this.dataset.key)" aria-label="Select LB" style="left:35.662%;top:9.428%">LB</button><button class="face-hit" data-key="RB" onclick="chooseButton(this.dataset.key)" aria-label="Select RB" style="left:64.338%;top:9.428%">RB</button><button class="face-hit" data-key="LS" onclick="chooseButton(this.dataset.key)" aria-label="Select LS" style="left:35.525%;top:29.911%"></button><button class="face-hit" data-key="RS" onclick="chooseButton(this.dataset.key)" aria-label="Select RS" style="left:57.289%;top:49.754%"></button><button class="face-hit" data-key="D-pad ↑" onclick="chooseButton(this.dataset.key)" aria-label="Select D-pad ↑" style="left:42.506%;top:43.673%"></button><button class="face-hit" data-key="D-pad ↓" onclick="chooseButton(this.dataset.key)" aria-label="Select D-pad ↓" style="left:42.506%;top:59.035%"></button><button class="face-hit" data-key="D-pad ←" onclick="chooseButton(this.dataset.key)" aria-label="Select D-pad ←" style="left:39.152%;top:51.354%"></button><button class="face-hit" data-key="D-pad →" onclick="chooseButton(this.dataset.key)" aria-label="Select D-pad →" style="left:45.859%;top:51.354%"></button>
+          </div>
+        </div>
+        <div class="figure-foot">
+          <div id="rear-fields"><label class="field">Output for all paddles <span class="popup"><select id="mode" onchange="studio.mode(this.value)" aria-label="Output for all paddles"><option value="fkeys">Function Keys</option><option value="gamepad">Gamepad</option></select></span></label></div>
+          <div id="front-fields" class="field-row" hidden><label class="field">Input <span class="popup"><select id="front-input" aria-label="Choose controller input" onchange="chooseButton(this.value)"></select></span></label><span class="mapping-arrow" aria-hidden="true">→</span><label class="field">Output <span class="popup"><select id="front-output" onchange="studio.assign(document.getElementById('front-input').value,this.value)"></select></span></label><span id="front-change" class="mapping-change" hidden></span></div>
+          <div id="top-fields" class="field-row" hidden><span id="shoulder-detail" class="detail-name">Left trigger</span><span class="detail-separator"></span><label class="travel" id="axis-detail"><span>Simulate pull</span><input id="pull" type="range" min="0" max="100" step="1" value="0" aria-label="Simulate trigger pull"><output id="pull-level" for="pull">0%</output></label><button class="link-control" id="test-axis" onclick="inspectAxis()">Test trigger <i data-icon="arrow"></i></button><label class="field" id="bumper-field" hidden>Output <span class="popup"><select id="bumper-output" onchange="studio.assign(selectedShoulder,this.value)"></select></span></label><span id="bumper-change" class="mapping-change" hidden></span></div>
+        </div>
+      </div>
+    </section>
+    <section id="tester" aria-label="Input Monitor" hidden>
+      <section class="mon-sources" aria-labelledby="mon-device-title">
+        <div class="mon-heading"><h2 id="mon-device-title">Controller input</h2><span class="mon-state">Disconnected</span></div>
+        <dl class="mon-source-grid">
+          <div><dt>Bluetooth HID</dt><dd>0 events</dd></div>
+          <div><dt>GameController</dt><dd>0 events</dd></div>
+        </dl>
+        <h3 id="mon-expected-title">Saved in Slot 3 · Standard</h3>
+        <dl class="mon-values" id="mon-mapping" aria-labelledby="mon-expected-title">
+          <div><dt>P1</dt><dd></dd></div><div><dt>P2</dt><dd></dd></div>
+          <div><dt>P3</dt><dd></dd></div><div><dt>P4</dt><dd></dd></div>
+        </dl>
+        <p class="mon-hint" id="mon-profile-hint">Use the controller’s Profile button to select its active slot.</p>
+      </section>
+      <section class="mon-keyboard" aria-labelledby="mon-keyboard-title">
+        <div class="mon-heading"><h2 id="mon-keyboard-title">Window keyboard</h2><button type="button" class="control" id="mon-reset" onclick="studio.resetTester()">Clear counts</button></div>
+        <ol class="mon-key-grid" id="mon-keys" aria-label="Keyboard event counts"></ol>
+        <p id="mon-last" class="mon-last" role="status">Waiting for a function key.</p>
+      </section>
+      <details class="mon-triggers" id="mon-simulator">
+        <summary><i class="collapsed-marker" data-icon="disclose"><svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 2.5 3.5 3.5-3.5 3.5"/></svg></i><i class="expanded-marker" data-icon="collapse"><svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg></i>Input simulator</summary>
+        <div class="mon-trigger-grid">
+          <label class="mon-axis">
+            <span class="mon-axis-heading"><span>Left trigger (LT)</span><output for="mon-trigger-LT" id="mon-level-LT">0%</output></span>
+            <input id="mon-trigger-LT" type="range" min="0" max="100" step="1" value="0" aria-label="Simulate left trigger pressure" aria-valuetext="0 percent">
+          </label>
+          <label class="mon-axis">
+            <span class="mon-axis-heading"><span>Right trigger (RT)</span><output for="mon-trigger-RT" id="mon-level-RT">0%</output></span>
+            <input id="mon-trigger-RT" type="range" min="0" max="100" step="1" value="0" aria-label="Simulate right trigger pressure" aria-valuetext="0 percent">
+          </label>
+        </div>
+        <div class="mon-sim-row">
+          <label>Function key <span class="popup"><select id="mon-sim-key"></select></span></label>
+          <button type="button" class="control" id="mon-send" onclick="studio.pulse(document.getElementById('mon-sim-key').value, 'simulator')">Simulate press</button>
+          <button type="button" class="control subtle mon-reset" id="mon-sim-reset" onclick="studio.resetTester('simulator')">Clear presses</button>
+        </div>
+        <p id="mon-sim-last" class="mon-last" role="status">No simulated key presses.</p>
+      </details>
+    </section>
+  </main>
+  <footer id="action-bar"><div class="status-block"><span class="device-status"><i data-icon="usb"></i>USB-C <b>·</b> Demo device</span><span class="status-divider"></span><span class="save-status" id="save-status" role="status">No changes</span></div><div class="footer-actions" id="profile-actions"><button class="control subtle" id="revert" onclick="studio.reset()">Revert</button><button class="control default" id="review" onclick="studio.review()">Review Changes…</button></div><button class="help" aria-label="Help with profiles" title="Help with profiles" onclick="document.getElementById('info').showModal()">?</button></footer>
+</div>
+<dialog id="info" aria-labelledby="info-heading"><h2 id="info-heading">Hardware profiles</h2>
+<p>Read from USB loads all three slots. Use the Profile button on the controller to switch the active hardware slot.</p>
+<p>You can edit the Standard layer in Slot 3. Slots 1 and 2 and all Shift layers are read-only.</p>
+<p>Demo profiles last until you reload this page.</p>
+<label class="demo-option"><input id="interrupt-next-write" type="checkbox">Simulate a USB interruption on the next save</label>
+<form method="dialog" class="dialog-actions"><button class="control default">Done</button></form></dialog>
+<dialog id="review-dialog" aria-labelledby="review-heading"><h2 id="review-heading">Review changes</h2><p class="dialog-sub">Slot 3 · Standard layer</p><div id="review-body"></div>
+<p class="dialog-note">Save these assignments to the demo profile for this session.</p><div class="dialog-actions"><button class="control" onclick="studio.closeReview()">Cancel</button><button class="control default" onclick="studio.apply()">Save to Slot 3</button></div></dialog>
+<dialog id="recovery-dialog" aria-labelledby="recovery-heading"><h2 id="recovery-heading">USB write interrupted</h2><p class="dialog-sub">Demo device · Slot 3</p><p>The write could not be verified. Reconnect the controller and read the slots to check what was saved. Your draft is available for review after reading.</p><div class="dialog-actions"><button class="control" onclick="document.getElementById('recovery-dialog').close()">Close</button><button class="control default" onclick="document.getElementById('recovery-dialog').close();studio.read()">Read from USB</button></div></dialog>
+<div class="toast" id="toast" role="status"></div>
+
+<script>"use strict";
+const $=id=>document.getElementById(id);
+const artwork={
+  arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  previous:'<path d="m10 6-6 6 6 6M4 12h16"/>',
+  face:'<path d="M6.5 6h11c1.5 0 2.6 1 3 2.8l1.2 6.5c.5 2.5-1.2 3.3-2.8 1.8l-3-2.8H8.2l-3 2.8c-1.5 1.5-3.2.7-2.7-1.8l1-6.5C4 7 5 6 6.5 6Z"/><path d="M6.3 10h3.6m-1.8-1.8v3.6m7.5-1.5h.2m1.4 1.3h.2"/>',
+  edge:'<path d="m3 10 3-4 4 1 1.2 2h1.6L14 7l4-1 3 4 1 5-4-.8-3-.8H9l-3 .8L2 15z"/><path d="M10 11h4"/>',
+  back:'<path d="M6.5 6h11c1.5 0 2.6 1 3 2.8l1.2 6.5c.5 2.5-1.2 3.3-2.8 1.8l-3-2.8H8.2l-3 2.8c-1.5 1.5-3.2.7-2.7-1.8l1-6.5C4 7 5 6 6.5 6Z"/><path d="m7 13 1-3 2-.4m7 3.4-1-3-2-.4"/>',
+  controller:'<path d="M7 7h10c2.3 0 3.3 1.5 3.8 3.4l1.1 5.1c.7 3.3-1.5 4.5-3.5 2.6l-2.8-2.8H8.4l-2.8 2.8c-2 1.9-4.2.7-3.5-2.6l1.1-5.1C3.7 8.5 4.7 7 7 7Z"/><path d="M6.2 11.2h4.4m-2.2-2.1v4.2m7.1-2.6h.02m2.1 1.7h.02"/>',
+  read:'<path d="M12 3v11m-4-4 4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>',
+  slot:'<rect x="3.5" y="5" width="17" height="13" rx="2.5"/><path d="M7.5 9.5h9M7.5 13.5H13"/>',
+  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6.5a4 4 0 1 1 8 0V10"/>',
+  monitor:'<rect x="2" y="4" width="20" height="15" rx="2"/><path d="M4.7 12h3.6l2-4.2 3.3 7.4 2.2-4h3.5"/>',
+  usb:'<path d="M12 22V4m-3 3 3-4 3 4M12 17l5-5V9M12 14l-5-4V8"/><circle cx="7" cy="6.5" r="1.5"/><path d="M15.6 6.1h2.8v2.8h-2.8z"/>'
+};
+for(const el of document.querySelectorAll('[data-icon]')) {
+  const path=artwork[el.dataset.icon];
+  if(path) el.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>';
+}
+const paddles=['P1','P2','P3','P4'];
+const buttonKeys=['A','B','X','Y','D-pad ↑','D-pad ↓','D-pad ←','D-pad →','LB','RB','LS','RS'];
+const btnNames={'LS':'Left stick click','RS':'Right stick click','LB':'Left bumper','RB':'Right bumper','D-pad ↑':'D-pad up','D-pad ↓':'D-pad down','D-pad ←':'D-pad left','D-pad →':'D-pad right'};
+const pressed=(id,yes)=>$(id).setAttribute('aria-pressed',String(yes));
+const shoulderNames={LT:'Left trigger',RT:'Right trigger',LB:'Left bumper',RB:'Right bumper'};
+let selectedShoulder='LT';
+let lastAngle=null;
+function selectSlot(n) {studio.slot(n);studio.tab('profiles');}
+function changeView(group) {studio.group(group);}
+function toggleMonitor() {studio.tab(studio.state.tab==='tester'?'profiles':'tester');}
+function chooseButton(key) {
+  if(key==='LT'||key==='RT') {chooseShoulder(key);return;}
+  studio.selectPaddle(key);
+}
+function chooseShoulder(key) {
+  const state=studio.state;
+  if(state.readBusy||state.reviewOpen||!(key in shoulderNames)) return;
+  selectedShoulder=key;
+  if(state.group!=='shoulders') studio.group('shoulders');
+  else renderUI(state);
+  $('edit-'+key).focus({preventScroll:true});
+}
+function inspectAxis() {
+  if(selectedShoulder!=='LT'&&selectedShoulder!=='RT') return;
+  studio.tab('tester');
+  $('mon-simulator').open=true;
+  const meter=$('mon-trigger-'+selectedShoulder);
+  if(meter) {meter.focus({preventScroll:true});meter.scrollIntoView({block:'nearest'});}
+}
+for(const key of Object.keys(shoulderNames)) {
+  const shape=$('shoulder-'+key);
+  shape.classList.add('shoulder-shape');
+  shape.addEventListener('click',()=>chooseShoulder(key));
+}
+for(const key of ['LT','RT']) {
+  const shape=$('rear-'+key);
+  shape.classList.add('rear-trigger');
+  shape.addEventListener('click',()=>chooseShoulder(key));
+}
+for(const key of ['LB','RB']) {
+  $('front-'+key).addEventListener('click',()=>chooseButton(key));
+}
+const triggerPressure={LT:0,RT:0};
+for(const key of ['LT','RT']) {
+  const path=$('shoulder-'+key);
+  const pivot=document.createElementNS('http://www.w3.org/2000/svg','g');
+  pivot.id='travel-'+key;
+  path.replaceWith(pivot);
+  pivot.append(path);
+  $('mon-trigger-'+key).addEventListener('input',e=>setPressure(key,Number(e.target.value)));
+}
+$('pull').addEventListener('input',e=>setPressure(selectedShoulder,Number(e.target.value)));
+function syncPullControl(key) {
+  const value=triggerPressure[key];
+  $('pull').value=value;$('pull').setAttribute('aria-label','Simulate '+shoulderNames[key].toLowerCase()+' pull');
+  $('pull').setAttribute('aria-valuetext',value+' percent');$('pull-level').value=value+'%';
+  $('pull').style.setProperty('--amount',value+'%');
+}
+function setPressure(key,value) {
+  triggerPressure[key]=value;
+  const meter=$('mon-trigger-'+key);
+  meter.value=value;meter.setAttribute('aria-valuetext',value+' percent');
+  meter.style.setProperty('--amount',value+'%');$('mon-level-'+key).value=value+'%';
+  // Compress the cap around its hinge and keep the leader attached to the same spot.
+  const scale=1-.34*value/100;
+  $('travel-'+key).setAttribute('transform','translate(0 153) scale(1 '+scale+') translate(0 -153)');
+  const y=153+(99-153)*scale;
+  $('pin-'+key).setAttribute('cy',y);
+  $('lead-'+key).setAttribute('d',key==='LT'?'M109 72 H155 L182 '+y+' H198':'M651 72 H605 L578 '+y+' H562');
+  if(selectedShoulder===key) syncPullControl(key);
+}
+function options(select,values,labels={}) {
+  const signature=values.join('|');
+  if(select.dataset.options===signature) return;
+  select.replaceChildren(...values.map(v=>new Option(labels[v]||v,v)));
+  select.dataset.options=signature;
+}
+function focusAssignment(key) {
+  const isPaddle=paddles.includes(key);
+  const select=isPaddle?$('mapping-'+key):$('front-output');
+  if(!select.disabled) select.focus({preventScroll:true});
+}
+function displayAssignment(select, value, editable, busy) {
+  const popup=select.closest('.popup');
+  let label=popup.nextElementSibling;
+  if(!label?.classList.contains('static-assignment')) {
+    label=document.createElement('span');
+    label.className='static-assignment';
+    popup.after(label);
+  }
+  label.textContent=value;
+  label.hidden=editable;
+  popup.hidden=!editable;
+  select.disabled=!editable||busy;
+}
+function showChange(el,change) {
+  el.hidden=!change;
+  el.textContent=change?change.before+' → '+change.after:'';
+}
+const faceButtons=[...$('front-stage').querySelectorAll('.face-hit')];
+function adjacentFaceButton(button,dx,dy) {
+  const center=el=>{const r=el.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};};
+  const from=center(button);
+  let best=button,bestScore=Infinity;
+  for(const candidate of faceButtons) {
+    const to=center(candidate),x=to.x-from.x,y=to.y-from.y;
+    const forward=x*dx+y*dy,side=Math.abs(x*dy-y*dx);
+    if(forward<=1||side>forward*1.8)continue;
+    const score=Math.hypot(x,y)+2*side;
+    if(score<bestScore){best=candidate;bestScore=score;}
+  }
+  return best;
+}
+for(const button of faceButtons) {
+  const key=button.dataset.key;
+  const mark=document.createElement('span'),name=document.createElement('span');
+  mark.className='key-mark';
+  mark.textContent=key.startsWith('D-pad')?key.slice(-1):key;
+  name.className='compact-name';
+  name.textContent=btnNames[key]||key;
+  button.setAttribute('aria-label','Select '+(btnNames[key]||key));
+  button.replaceChildren(mark,name);
+  button.addEventListener('keydown',event=>{
+    const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+    if(!direction)return;
+    event.preventDefault();
+    const next=adjacentFaceButton(button,...direction);
+    studio.highlight(next.dataset.key);
+    next.focus({preventScroll:true});
+  });
+}
+for(const key of paddles) {
+  const shape=$('paddle-'+key);
+  shape.classList.add('paddle-hit');
+  shape.addEventListener('click',()=>studio.selectPaddle(key));
+  const select=$('mapping-'+key);
+  const change=document.createElement('span');
+  change.className='mapping-change';
+  change.id='change-'+key;
+  change.hidden=true;
+  const callout=select.closest('.callout');
+  callout.id='callout-'+key;
+  callout.append(change);
+  select.addEventListener('focus',()=>studio.highlight(key));
+  select.addEventListener('blur',()=>studio.highlight(null));
+  select.addEventListener('change',()=>studio.assign(key,select.value));
+}
+function renderUI(s) {
+  const profiles=s.tab==='profiles', rear=s.group==='paddles', top=s.group==='shoulders';
+  $('profiles').hidden=!profiles;$('tester').hidden=profiles;$('slot-block').hidden=!profiles;
+  $('profile-actions').hidden=!profiles;$('save-status').hidden=!profiles;
+  document.querySelector('.status-divider').hidden=!profiles;
+  $('action-bar').classList.toggle('monitor',!profiles);
+  $('heading').textContent=profiles?'Elite Series 2':'Input Monitor';
+  $('subtitle').textContent=profiles?'Xbox Wireless Controller':'Xbox Elite Wireless Controller Series 2';
+  $('read').disabled=s.readBusy;$('read').lastElementChild.textContent=s.readBusy?'Reading…':'Read from USB';
+  const monitor=$('monitor-link');
+  monitor.disabled=s.readBusy;pressed('monitor-link',!profiles);
+  monitor.lastElementChild.textContent=profiles?'Input Monitor':'Back to Profiles';
+  monitor.querySelector('svg').innerHTML=artwork[profiles?'monitor':'previous'];
+  if(!profiles) {drawMonitor(s);return;}
+  for(const n of [1,2,3]) {pressed('slot-'+n,s.slot===n);$('slot-'+n).disabled=s.readBusy;}
+  $('slot-draft').hidden=!s.draftChanges.length;
+  $('slot-3').setAttribute('aria-label',s.draftChanges.length?'Slot 3, unsaved changes':'Slot 3');
+  const context=$('edit-context');
+  context.hidden=s.editable&&!s.writeUnknown;
+  context.textContent=s.writeUnknown?'Read required':s.slot!==3?'Slot '+s.slot+' · View only':'Shift · View only';
+  for(const [id,group] of [['front','buttons'],['top','shoulders'],['rear','paddles']]) {
+    const active=s.group===group,stage=$(id+'-stage');
+    pressed(id,active);$(id).disabled=s.readBusy;stage.hidden=!active;$(id+'-fields').hidden=!active;
+    if(lastAngle!==s.group) stage.classList.toggle('reveal',active&&lastAngle!==null);
+  }
+  lastAngle=s.group;
+  $('layer').value=s.layer;$('layer').disabled=s.readBusy;
+  const permitted=s.editable&&!s.writeUnknown;
+  const blocked=!permitted||s.readBusy;
+  if(rear) {
+    $('rear-stage').classList.toggle('view-only',!permitted);
+    $('mode').value=s.mode;
+    displayAssignment($('mode'),$('mode').selectedOptions[0].textContent,permitted,s.readBusy);
+    const leads=$('rear-stage').querySelector('.leads').children,pins=$('rear-stage').querySelector('.pins').children;
+    for(const [index,key] of paddles.entries()) {
+      const select=$('mapping-'+key);options(select,s.outputs);select.value=s.values[key];
+      displayAssignment(select,s.values[key],permitted,s.readBusy);
+      const change=s.changes.find(c=>c.key===key),selected=s.selectedPaddle===key;
+      showChange($('change-'+key),change);
+      select.closest('.callout').classList.toggle('active',selected);
+      $('paddle-'+key).classList.toggle('active',selected);
+      $('paddle-'+key).classList.toggle('pending',!!change);
+      leads[index].classList.toggle('tracked',selected||!!change);
+      pins[index].classList.toggle('tracked',selected||!!change);
+    }
+  } else if(top) {
+    for(const key of Object.keys(shoulderNames)) {
+      const active=selectedShoulder===key;pressed('edit-'+key,active);$('edit-'+key).disabled=s.readBusy;
+      $('shoulder-'+key).classList.toggle('active',active);
+    }
+    const axis=selectedShoulder==='LT'||selectedShoulder==='RT';
+    $('shoulder-detail').textContent=shoulderNames[selectedShoulder];
+    $('axis-detail').hidden=!axis;$('test-axis').hidden=!axis;$('bumper-field').hidden=axis;
+    if(axis) syncPullControl(selectedShoulder);
+    if(!axis) {const output=$('bumper-output');options(output,s.outputs);output.value=s.values[selectedShoulder];displayAssignment(output,output.value,permitted,s.readBusy);}
+    showChange($('bumper-change'),!axis&&s.changes.find(c=>c.key===selectedShoulder));
+  } else {
+    const key=buttonKeys.includes(s.selectedPaddle)?s.selectedPaddle:'A';
+    const input=$('front-input'), output=$('front-output');
+    options(input,[...buttonKeys,'LT','RT'],{...btnNames,A:'A button',B:'B button',X:'X button',Y:'Y button',LT:'Left trigger',RT:'Right trigger'});input.value=key;input.disabled=s.readBusy;
+    options(output,s.outputs);output.value=s.values[key];
+    displayAssignment(output,output.value,permitted,s.readBusy);
+    output.setAttribute('aria-label',(btnNames[key]||key+' button')+' output');
+    showChange($('front-change'),s.changes.find(c=>c.key===key));
+    for(const b of faceButtons) {
+      const active=key===b.dataset.key;b.disabled=s.readBusy;
+      b.tabIndex=active?0:-1;
+      b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));
+      b.title=(btnNames[b.dataset.key]||b.dataset.key)+' → '+s.values[b.dataset.key];
+    }
+  }
+  const count=s.changes.length;
+  const pending=s.draftChanges.length;
+  $('save-status').textContent=s.writeUnknown?'Write unverified · Read from USB':pending?(s.editable?'':'Slot 3 · ')+pending+(pending===1?' unsaved change':' unsaved changes'):'No changes';
+  $('save-status').classList.toggle('changed',!!pending||s.writeUnknown);
+  $('review').disabled=blocked||!count;$('revert').disabled=blocked||!count;
+}
+function openReview(s) {
+  const body=$('review-body');body.replaceChildren();
+  for(const c of s.changes) {
+    const row=document.createElement('div');row.className='review-row';
+    for(const [tag,value] of [['span',c.key],['del',c.before],['span','→'],['strong',c.after]]) {
+      const cell=document.createElement(tag);cell.textContent=value;row.append(cell);
+    }
+    body.append(row);
+  }
+  if(s.duplicates.length) {
+    const summary=document.createElement('p');
+    summary.textContent='Shared outputs: '+s.duplicates.join(' / ');body.append(summary);
+  }
+  $('review-dialog').showModal();
+}
+function closeReview() {$('review-dialog').close();($('review').disabled?$('read'):$('review')).focus();}
+$('review-dialog').addEventListener('cancel',e=>{e.preventDefault();studio.closeReview();});
+let toastTimer;
+function showToast(text) {
+  const toast=$('toast');toast.textContent=text;toast.classList.add('show');
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove('show'),2400);
+}
+
+function drawMonitor(s) {
+  const grid = $('mon-keys');
+  if (!grid.childElementCount) {
+    const keySelector = $('mon-sim-key');
+    for (const key of Object.keys(s.counts)) {
+      const cell = document.createElement('li');
+      cell.className = 'mon-key';
+      cell.dataset.key = key;
+      const name = document.createElement('b');
+      name.textContent = key;
+      cell.append(name, document.createElement('small'));
+      grid.append(cell);
+      keySelector.add(new Option(key, key));
+    }
+    keySelector.value = 'F9';
+  }
+  for (const cell of grid.children) {
+    const key = cell.dataset.key;
+    const count = s.counts[key];
+    cell.lastElementChild.textContent = count;
+    cell.setAttribute('aria-label', key + ', ' + count + (count === 1 ? ' event' : ' events'));
+    cell.classList.toggle('mon-recent', key === s.lastKey);
+  }
+  $('mon-reset').disabled = !s.lastKey;
+  $('mon-last').textContent = s.lastKey
+    ? 'Last keyboard event · ' + s.lastKey + ' · ' + s.counts[s.lastKey] + (s.counts[s.lastKey] === 1 ? ' press' : ' presses')
+    : 'Waiting for a function key.';
+  const simulated = s.lastSimulatedKey;
+  const totalSimulated = Object.values(s.simulatedCounts).reduce((total, count) => total + count, 0);
+  $('mon-sim-reset').disabled = !simulated;
+  $('mon-sim-last').textContent = simulated
+    ? 'Last simulated key · ' + simulated + ' · ' + totalSimulated + (totalSimulated === 1 ? ' simulated press' : ' simulated presses')
+    : 'No simulated key presses.';
+
+  const layer = s.layer === 'shift' ? 'Shift' : 'Standard';
+  const uncertain = s.writeUnknown && s.slot === 3 && s.layer === 'standard';
+  $('mon-expected-title').textContent = (uncertain ? 'Last read from ' : 'Saved in ') + 'Slot ' + s.slot + ' · ' + layer;
+  $('mon-profile-hint').textContent = uncertain
+    ? 'The last write was interrupted. Read from USB to verify this profile.'
+    : 'Use the controller’s Profile button to select its active slot.';
+  for (const row of $('mon-mapping').children) {
+    const key = row.firstElementChild.textContent;
+    const output = row.lastElementChild;
+    output.textContent = s.savedValues[key];
+    if (s.values[key] !== s.savedValues[key]) {
+      const pending = document.createElement('small');
+      pending.textContent = 'Pending ' + s.values[key];
+      output.append(pending);
+    }
+  }
+}
+
+(() => {
+  "use strict";
+
+  const paddles = ["P1", "P2", "P3", "P4"];
+  const buttons = ["A", "B", "X", "Y", "D-pad ↑", "D-pad ↓", "D-pad ←", "D-pad →", "LB", "RB", "LS", "RS"];
+  const fkeys = Array.from({length: 12}, (_, i) => "F" + (i + 1));
+  const gamepadOutputs = [...buttons, "Disabled"];
+  const paddleDefaults = {fkeys: ["F9", "F10", "F8", "F12"], gamepad: ["B", "Y", "A", "X"]};
+  const modeNames = {fkeys: "F1–F12", gamepad: "Gamepad"};
+
+  function profile(mode, paddleValues = paddleDefaults[mode]) {
+    return {
+      mode,
+      values: Object.fromEntries([
+        ...paddles.map((key, index) => [key, paddleValues[index]]),
+        ...buttons.map(key => [key, key])
+      ])
+    };
+  }
+
+  // Slot 1 and the gamepad layouts match the repository's profile fixture.
+  // The writable layout matches the user's more recent capture.
+  const saved = {
+    1: {standard: profile("fkeys", ["F10", "F11", "F9", "F8"]), shift: profile("gamepad")},
+    2: {standard: profile("gamepad"), shift: profile("gamepad")},
+    3: {standard: profile("fkeys"), shift: profile("gamepad")}
+  };
+
+  const copyProfile = original => ({mode: original.mode, values: {...original.values}});
+  const freshCounts = () => Object.fromEntries(fkeys.map(key => [key, 0]));
+  let draft = copyProfile(saved[3].standard);
+  let paddleDrafts = {};
+  let initialized = false;
+
+  const view = {
+    tab: "profiles", slot: 3, layer: "standard", group: "paddles",
+    selectedPaddle: null, readBusy: false, reviewOpen: false, writeUnknown: false,
+    counts: freshCounts(), lastKey: null,
+    simulatedCounts: freshCounts(), lastSimulatedKey: null
+  };
+
+  function changesBetween(active, base) {
+    const changes = [];
+    if (active.mode !== base.mode) {
+      changes.push({key: "Paddle output", before: modeNames[base.mode], after: modeNames[active.mode]});
+    }
+    for (const [key, value] of Object.entries(active.values)) {
+      if (value !== base.values[key]) changes.push({key, before: base.values[key], after: value});
+    }
+    return changes;
+  }
+
+  function snapshot() {
+    const editable = view.slot === 3 && view.layer === "standard";
+    const base = saved[view.slot][view.layer];
+    const active = editable ? draft : base;
+    const draftChanges = changesBetween(draft, saved[3].standard);
+    const changes = editable ? draftChanges : [];
+    const inputsByOutput = new Map();
+    for (const [key, value] of Object.entries(active.values)) {
+      if (value === "Disabled") continue;
+      if (!inputsByOutput.has(value)) inputsByOutput.set(value, []);
+      inputsByOutput.get(value).push(key);
+    }
+    const duplicates = [];
+    for (const [output, keys] of inputsByOutput) {
+      if (keys.length > 1) duplicates.push(output + " · " + keys.join(", "));
+    }
+    const outputs = view.group === "paddles" && active.mode === "fkeys" ? fkeys : gamepadOutputs;
+    return {
+      ...view, editable, mode: active.mode, values: {...active.values},
+      savedValues: {...base.values}, outputs: [...outputs], counts: {...view.counts}, simulatedCounts: {...view.simulatedCounts},
+      changes, draftChanges, duplicates
+    };
+  }
+
+  const redraw = () => window.renderUI(snapshot());
+  const blocked = () => view.readBusy || view.reviewOpen;
+  const canEdit = () => !blocked() && !view.writeUnknown && view.tab === "profiles" && view.slot === 3 && view.layer === "standard";
+
+  function navigate(field, value, allowed) {
+    if (blocked() || !allowed.includes(value) || view[field] === value) return;
+    view[field] = value;
+    view.selectedPaddle = null;
+    redraw();
+  }
+
+  function finishReview() {
+    if (!view.reviewOpen) return;
+    view.reviewOpen = false;
+    redraw();
+    window.closeReview();
+  }
+
+  // Load after the global UI callbacks and call studio.init() to draw the initial view.
+  window.studio = {
+    init() {
+      if (!initialized) {
+        window.addEventListener("keydown", event => {
+          if (view.tab !== "tester" || blocked() || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey || !fkeys.includes(event.key)) return;
+          event.preventDefault();
+          if (!event.repeat) this.pulse(event.key);
+        });
+        initialized = true;
+      }
+      redraw();
+    },
+    get state() { return snapshot(); },
+    slot(n) { navigate("slot", Number(n), [1, 2, 3]); },
+    layer(value) { navigate("layer", value, ["standard", "shift"]); },
+    group(value) { navigate("group", value, ["paddles", "buttons", "shoulders"]); },
+    tab(value) { navigate("tab", value, ["profiles", "tester"]); },
+    mode(value) {
+      if (!canEdit() || !Object.hasOwn(paddleDefaults, value) || draft.mode === value) return;
+      const base = saved[3].standard;
+      paddleDrafts[draft.mode] = paddles.map(key => draft.values[key]);
+      const next = paddleDrafts[value] || (base.mode === value ? paddles.map(key => base.values[key]) : paddleDefaults[value]);
+      draft.mode = value;
+      paddles.forEach((key, index) => {
+        draft.values[key] = next[index];
+      });
+      redraw();
+    },
+    assign(key, value) {
+      if (!canEdit() || !Object.hasOwn(draft.values, key)) return;
+      const options = paddles.includes(key) && draft.mode === "fkeys" ? fkeys : gamepadOutputs;
+      if (!options.includes(value) || draft.values[key] === value) return;
+      draft.values[key] = value;
+      redraw();
+    },
+    selectPaddle(key) {
+      if (blocked() || view.tab !== "profiles") return;
+      if (paddles.includes(key)) view.group = "paddles";
+      else if (buttons.includes(key)) view.group = "buttons";
+      else return;
+      view.selectedPaddle = key;
+      redraw();
+      window.focusAssignment(key);
+    },
+    highlight(key) {
+      if (blocked() || view.tab !== "profiles" || view.selectedPaddle === key) return;
+      const inputs = view.group === "paddles" ? paddles : buttons;
+      if (key !== null && !inputs.includes(key)) return;
+      view.selectedPaddle = key;
+      redraw();
+    },
+    reset() {
+      if (!canEdit() || !snapshot().changes.length) return;
+      draft = copyProfile(saved[3].standard);
+      paddleDrafts = {};
+      redraw();
+      window.showToast("Changes reverted.");
+    },
+    review() {
+      if (!canEdit() || !snapshot().changes.length) return;
+      view.reviewOpen = true;
+      redraw();
+      window.openReview(snapshot());
+    },
+    closeReview: finishReview,
+    apply() {
+      if (!view.reviewOpen || view.writeUnknown || !snapshot().changes.length) return;
+      if (document.getElementById("interrupt-next-write").checked) {
+        document.getElementById("interrupt-next-write").checked = false;
+        view.writeUnknown = true;
+        finishReview();
+        document.getElementById("recovery-dialog").showModal();
+        return;
+      }
+      saved[3].standard = copyProfile(draft);
+      paddleDrafts = {};
+      finishReview();
+      window.showToast("Changes saved to demo slot 3.");
+    },
+    read() {
+      if (blocked()) return;
+      view.readBusy = true;
+      redraw();
+      window.setTimeout(() => {
+        const recovered = view.writeUnknown;
+        view.writeUnknown = false;
+        view.readBusy = false;
+        redraw();
+        window.showToast(recovered ? "Slot 3 reread. Review your draft before saving." : "All three demo slots loaded.");
+      }, 450);
+    },
+    pulse(key, source = 'keyboard') {
+      if (view.tab !== 'tester' || blocked() || !fkeys.includes(key)) return;
+      if (source === 'simulator') {
+        view.simulatedCounts[key] += 1;
+        view.lastSimulatedKey = key;
+      } else if (source === 'keyboard') {
+        view.counts[key] += 1;
+        view.lastKey = key;
+      }
+      redraw();
+    },
+    resetTester(source = 'keyboard') {
+      if (view.tab !== 'tester' || blocked()) return;
+      if (source === 'simulator') {
+        view.simulatedCounts = freshCounts();
+        view.lastSimulatedKey = null;
+      } else if (source === 'keyboard') {
+        view.counts = freshCounts();
+        view.lastKey = null;
+      }
+      redraw();
+    }
+  };
+})();
+
+studio.init();</script></body></html>
