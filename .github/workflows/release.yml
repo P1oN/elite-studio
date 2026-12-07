@@ -16,6 +16,7 @@ permissions:
 
 env:
   RELEASE_ASSET: Elite-Studio-macos-arm64.zip
+  INSTALLER_ASSET: Elite-Studio-macos-arm64.dmg
   LIBUSB_SOURCE: libusb-1.0.30.tar.bz2
 
 concurrency:
@@ -62,26 +63,33 @@ jobs:
         shell: bash
         run: |
           ./scripts/build-app.sh
-          python3 scripts/check-app.py
+          python3 scripts/build-dmg.py
 
-      - name: Build and sign with Developer ID
+      - name: Sign, notarize and verify the app and installer
         if: github.ref_type == 'tag' || inputs.verify_signing
         shell: bash
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
         run: |
           : "${MACOS_CERTIFICATE:?Set the MACOS_CERTIFICATE Actions secret}"
           : "${MACOS_CERTIFICATE_PASSWORD:?Set the MACOS_CERTIFICATE_PASSWORD Actions secret}"
+          : "${APPLE_NOTARY_KEY:?Set the APPLE_NOTARY_KEY Actions secret}"
+          : "${APPLE_NOTARY_KEY_ID:?Set the APPLE_NOTARY_KEY_ID Actions secret}"
+          : "${APPLE_NOTARY_ISSUER:?Set the APPLE_NOTARY_ISSUER Actions secret}"
 
           original_umask=$(umask)
           umask 077
           signing_dir=$(mktemp -d "$RUNNER_TEMP/elite-signing.XXXXXXXX")
           keychain="$signing_dir/signing.keychain-db"
           certificate="$signing_dir/developer-id.p12"
+          key="$signing_dir/notary.p8"
           cleanup() {
             security delete-keychain "$keychain" >/dev/null 2>&1 || true
-            rm -f -- "$certificate"
+            rm -f -- "$certificate" "$key"
             rmdir "$signing_dir"
           }
           trap cleanup EXIT
@@ -97,42 +105,37 @@ jobs:
           security list-keychains -d user -s "$keychain"
           rm -f -- "$certificate"
           unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD keychain_password
+          printf '%s\n' "$APPLE_NOTARY_KEY" > "$key"
+          unset APPLE_NOTARY_KEY
           umask "$original_umask"
 
           identity=$(security find-identity -v -p codesigning "$keychain" \
             | awk '/"Developer ID Application:/ {print $2; exit}')
           : "${identity:?The certificate archive must contain a valid Developer ID Application identity and private key}"
+
+          notarize() {
+            local artifact="$1" result="$2"
+            xcrun notarytool submit "$artifact" --key "$key" \
+              --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" \
+              --wait --timeout 20m --output-format json > "$result"
+            cat "$result"
+            jq -e '.status == "Accepted"' "$result" > /dev/null
+          }
+
+          staple() {
+            local artifact="$1" delay
+            for delay in 0 5 15; do
+              sleep "$delay"
+              if xcrun stapler staple "$artifact"; then return; fi
+            done
+            return 1
+          }
+
           ELITE_STUDIO_DISTRIBUTION=1 ELITE_STUDIO_SIGN_IDENTITY="$identity" ./scripts/build-app.sh
-          python3 scripts/check-app.py
-
-      - name: Notarize the app and verify the release ZIP
-        if: github.ref_type == 'tag' || inputs.verify_signing
-        shell: bash
-        env:
-          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-        run: |
-          : "${APPLE_NOTARY_KEY:?Set the APPLE_NOTARY_KEY Actions secret}"
-          : "${APPLE_NOTARY_KEY_ID:?Set the APPLE_NOTARY_KEY_ID Actions secret}"
-          : "${APPLE_NOTARY_ISSUER:?Set the APPLE_NOTARY_ISSUER Actions secret}"
-
           app='dist/Elite Studio.app'
-          key=$(mktemp "$RUNNER_TEMP/elite-notary.XXXXXXXX")
-          trap 'rm -f -- "$key"' EXIT
-          printf '%s\n' "$APPLE_NOTARY_KEY" > "$key"
-          unset APPLE_NOTARY_KEY
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/notary.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/notary.zip" --key "$key" \
-            --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" \
-            --wait --timeout 20m --output-format json > "$RUNNER_TEMP/notary-result.json"
-          cat "$RUNNER_TEMP/notary-result.json"
-          jq -e '.status == "Accepted"' "$RUNNER_TEMP/notary-result.json" > /dev/null
-
-          for delay in 0 5 15; do
-            sleep "$delay"
-            if xcrun stapler staple "$app"; then break; fi
-          done
+          notarize "$RUNNER_TEMP/notary.zip" "$RUNNER_TEMP/notary-app-result.json"
+          staple "$app"
 
           mkdir -p dist/release
           /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/$RELEASE_ASSET"
@@ -141,6 +144,12 @@ jobs:
           xcrun stapler validate "$extracted_app"
           /usr/bin/syspolicy_check distribution "$extracted_app"
           python3 scripts/check-app.py "$extracted_app"
+
+          installer="dist/release/$INSTALLER_ASSET"
+          python3 scripts/build-dmg.py --distribution --identity "$identity" --output "$installer"
+          notarize "$installer" "$RUNNER_TEMP/notary-dmg-result.json"
+          staple "$installer"
+          python3 scripts/build-dmg.py --distribution --verify "$installer"
 
       - name: Collect libusb source
         if: github.ref_type == 'tag'
@@ -196,8 +205,8 @@ jobs:
 
           if release=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
             if [[ $(jq -r .isDraft <<< "$release") == false ]]; then
-              jq -e --arg app "$RELEASE_ASSET" --arg libusb "$LIBUSB_SOURCE" \
-                '([.assets[].name] | index($app) != null and index($libusb) != null)' \
+              jq -e --arg app "$RELEASE_ASSET" --arg installer "$INSTALLER_ASSET" --arg libusb "$LIBUSB_SOURCE" \
+                '([.assets[].name] | index($app) != null and index($installer) != null and index($libusb) != null)' \
                 <<< "$release" > /dev/null
               echo "$tag is already published with its release assets."
               exit 0
@@ -205,12 +214,12 @@ jobs:
           else
             gh release create "$tag" --draft --verify-tag --generate-notes \
               --title "Elite Studio ${tag#v}" \
-              --notes "Download **$RELEASE_ASSET** for Apple silicon and macOS 27 or later. The ZIP contains the signed and notarized Elite Studio.app."
+              --notes "Download **$INSTALLER_ASSET** for Apple silicon and macOS 27 or later. Open it and drag Elite Studio to Applications. **$RELEASE_ASSET** is also available."
           fi
 
-          gh release upload "$tag" "release/$RELEASE_ASSET" "release/$LIBUSB_SOURCE" --clobber
+          gh release upload "$tag" "release/$INSTALLER_ASSET" "release/$RELEASE_ASSET" "release/$LIBUSB_SOURCE" --clobber
           release=$(gh release view "$tag" --json assets)
-          for name in "$RELEASE_ASSET" "$LIBUSB_SOURCE"; do
+          for name in "$INSTALLER_ASSET" "$RELEASE_ASSET" "$LIBUSB_SOURCE"; do
             digest=$(sha256sum "release/$name" | cut -d ' ' -f 1)
             jq -e --arg name "$name" --arg digest "sha256:$digest" \
               'any(.assets[]; .name == $name and .digest == $digest)' <<< "$release" >/dev/null
