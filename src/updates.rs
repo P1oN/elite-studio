@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/P1oN/elite-studio/releases/latest";
 const RELEASE_DOWNLOADS: &str = "https://github.com/P1oN/elite-studio/releases/download";
+const MACOS_INSTALLER: &str = "Elite-Studio-macos-arm64.dmg";
 const MACOS_ARCHIVE: &str = "Elite-Studio-macos-arm64.zip";
 
 #[derive(Debug)]
@@ -73,15 +74,21 @@ fn find_update(response: &[u8], installed: &Version) -> Result<Option<Update>> {
         return Ok(None);
     }
 
-    let download_url = format!("{RELEASE_DOWNLOADS}/{}/{MACOS_ARCHIVE}", release.tag_name);
-    ensure!(
-        release.assets.iter().any(|asset| {
-            asset.name == MACOS_ARCHIVE
-                && asset.state == "uploaded"
-                && asset.browser_download_url == download_url
-        }),
-        "GitHub release has no macOS archive"
-    );
+    let download_url = [MACOS_INSTALLER, MACOS_ARCHIVE]
+        .into_iter()
+        .find_map(|name| {
+            let url = format!("{RELEASE_DOWNLOADS}/{}/{name}", release.tag_name);
+            release
+                .assets
+                .iter()
+                .any(|asset| {
+                    asset.name == name
+                        && asset.state == "uploaded"
+                        && asset.browser_download_url == url
+                })
+                .then_some(url)
+        })
+        .context("GitHub release has no macOS download")?;
 
     Ok(Some(Update {
         version,
@@ -118,6 +125,28 @@ mod tests {
         assert_eq!(
             update.download_url,
             format!("{RELEASE_DOWNLOADS}/v0.1.10/{MACOS_ARCHIVE}")
+        );
+    }
+
+    #[test]
+    fn prefers_the_installer_and_falls_back_to_the_zip() {
+        let tag = "v0.1.10";
+        let mut release = release(tag);
+        let installer_url = format!("{RELEASE_DOWNLOADS}/{tag}/{MACOS_INSTALLER}");
+        release["assets"].as_array_mut().unwrap().push(json!({
+            "name": MACOS_INSTALLER,
+            "state": "uploaded",
+            "browser_download_url": installer_url,
+        }));
+        assert_eq!(
+            check_release(&release).unwrap().unwrap().download_url,
+            installer_url
+        );
+
+        release["assets"][1]["browser_download_url"] = json!("https://example.com/untrusted.dmg");
+        assert_eq!(
+            check_release(&release).unwrap().unwrap().download_url,
+            format!("{RELEASE_DOWNLOADS}/{tag}/{MACOS_ARCHIVE}")
         );
     }
 

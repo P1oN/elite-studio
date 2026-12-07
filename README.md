@@ -6,6 +6,11 @@ A native macOS profile editor and input tester for the **Xbox Elite Wireless Con
 
 **macOS 27 or later · Apple silicon · Xbox Elite Series 2**
 
+## Install
+
+- **DMG installer.** When `Elite-Studio-macos-arm64.dmg` is available under **Assets**, open it and drag **Elite Studio** to **Applications**. [Latest release](https://github.com/P1oN/elite-studio/releases/latest)
+- **ZIP download.** Use the button above to download the latest archive, then unpack it and move **Elite Studio.app** to **Applications**.
+
 ![Elite Studio interface mockup showing the rear view and F-key assignments for all four paddles](design/elite-studio-preview.png)
 
 *Interface mockup.*
@@ -37,7 +42,7 @@ open "dist/Elite Studio.app"
 
 macOS asks for administrator authorization when Elite Studio accesses the controller directly over USB. Bluetooth F-key diagnostics use the system’s Input Monitoring permission.
 
-Elite Studio checks GitHub Releases at startup. When a newer stable build is available, **Download** opens its macOS ZIP in your browser.
+Elite Studio checks GitHub Releases at startup. When a newer stable build is available, **Download** opens its macOS installer in your browser. Releases with only a ZIP use the archive.
 
 To update the controller, connect one Elite Series 2 with a USB-C data cable and open **Firmware… → Check for Firmware**. Elite Studio shows each component's installed and available versions, marks Microsoft beta packages, and asks you to confirm before writing. Keep the USB cable connected until the controller restarts and Elite Studio verifies the versions.
 
@@ -55,7 +60,7 @@ Run the bundle check after building the app. It verifies the signature, the bund
 | [`src/`](src/) | Native GPUI application, profile editor, and input diagnostics |
 | [`profiles/`](profiles/) | Shared profile model and write planning |
 | [`helper/`](helper/) | USB helper, profile I/O, and test fixtures |
-| [`scripts/`](scripts/) | macOS app build and verification |
+| [`scripts/`](scripts/) | macOS app and installer build and verification |
 
 - [Руководство на русском](docs/guide.ru.md) covers profiles, permissions, signing, and hardware test results.
 - [USB helper reference](helper/README.md) covers the CLI and data format.
@@ -64,7 +69,7 @@ Run the bundle check after building the app. It verifies the signature, the bund
 
 ### Release downloads
 
-Pushing a version tag triggers GitHub Actions to sign, notarize, and publish `Elite-Studio-macos-arm64.zip`. The download button uses that filename for the latest release. [Release setup and publishing](docs/releases.md)
+Pushing a version tag triggers GitHub Actions to sign, notarize, and publish `Elite-Studio-macos-arm64.dmg` and `Elite-Studio-macos-arm64.zip`. The download button uses the permanent ZIP link for the latest release. [Release setup and publishing](docs/releases.md)
 
 ## License
 

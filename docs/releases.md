@@ -1,6 +1,16 @@
 # Publishing a macOS release
 
-The `macOS release` workflow builds on an Apple silicon runner with Xcode 27. A version tag runs the workspace tests, signs the USB helper and app with Developer ID, and submits the app to Apple. After attaching the notarization ticket, the workflow extracts the final ZIP and checks Gatekeeper, the USB helper checksum, and offline profile previews. It publishes the verified `Elite-Studio-macos-arm64.zip` and corresponding libusb source together.
+The `macOS release` workflow builds on an Apple silicon runner with Xcode 27. A version tag runs the workspace tests, signs the USB helper and app with Developer ID, and notarizes the app. The workflow uses the notarized app to make the ZIP and the drag-to-Applications DMG. It signs and notarizes the DMG, then verifies the mounted installer, the app, and the extracted ZIP. The release includes both downloads and the corresponding libusb source.
+
+## Build the installer locally
+
+```sh
+./scripts/build-app.sh
+python3 scripts/build-dmg.py
+python3 scripts/build-dmg.py --verify dist/Elite-Studio-macos-arm64.dmg
+```
+
+The local DMG uses an ad hoc signature. Pass `--output` to write another copy without replacing an existing image.
 
 ## Configure signing once
 
@@ -26,8 +36,8 @@ Add these [Actions secrets](https://github.com/P1oN/elite-studio/settings/secret
    git push origin v0.1.1
    ```
 
-3. Follow the [Actions run](https://github.com/P1oN/elite-studio/actions/workflows/release.yml). The workflow publishes only after both release files are attached and their checksums match. The README button keeps its permanent download URL.
+3. Follow the [Actions run](https://github.com/P1oN/elite-studio/actions/workflows/release.yml). The workflow publishes after all three release files are attached and their checksums match. The app offers the DMG when available, and the README button keeps its permanent ZIP URL.
 
 If a run fails, rerun the same workflow. It can resume an existing draft for the tag. To check the build and tests without signing secrets or publishing a release, run `gh workflow run release.yml --ref main`.
 
-To verify the signing secrets and notarization before pushing a tag, run `gh workflow run release.yml --ref main -f verify_signing=true`. This branch run builds and verifies the release ZIP without publishing it.
+To verify the signing secrets and notarization before pushing a tag, run `gh workflow run release.yml --ref main -f verify_signing=true`. This branch run builds and verifies the ZIP and DMG without publishing them.
