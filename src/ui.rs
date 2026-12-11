@@ -40,13 +40,14 @@ const PRIMARY_INK: u32 = 0x102825;
 const STATUS_TEXT: u32 = 0xc7cfd6;
 const WARNING: u32 = 0xe0b77e;
 const ERROR: u32 = 0xffb4a9;
-const COMPACT_WIDTH: f32 = 640.;
+const COMPACT_WIDTH: f32 = 765.;
 const POPUP_ROWS: usize = 7;
 const POPUP_ROW_HEIGHT: f32 = 28.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     Help,
+    AppUpdates,
     Diagnostics,
     Review,
     Recovery,
@@ -62,6 +63,7 @@ enum ProfileSource {
 
 #[derive(Clone)]
 enum Choice {
+    Keep,
     Layer(Layout),
     Mode(PaddleMode),
     Input(Control),
@@ -97,6 +99,7 @@ pub(crate) struct Studio {
     paddle: Option<Control>,
     hovered_control: Option<Control>,
     dialog: Option<Dialog>,
+    dialog_scroll: ScrollHandle,
     dialog_origin: Option<FocusHandle>,
     dialog_focus: [FocusHandle; 5],
     popup: Option<Popup>,
@@ -104,6 +107,7 @@ pub(crate) struct Studio {
     diagram_focus: FocusHandle,
     menu_focus: FocusHandle,
     available_update: Option<Update>,
+    update_status: Option<String>,
     _input_task: Task<()>,
 }
 
@@ -120,7 +124,7 @@ impl Studio {
         let entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             entity
-                .update(cx, |studio, cx| !studio.is_busy(cx))
+                .update(cx, |studio, cx| studio.request_close(cx))
                 .unwrap_or(true)
         });
         let input_task = cx.spawn(async move |entity, cx| {
@@ -129,18 +133,20 @@ impl Studio {
                 cx.background_executor().timer(delay).await;
                 let Ok(next_delay) = entity.update(cx, |studio, cx| {
                     let changes = studio.tester.poll();
-                    let usb_input_changed = studio.poll_usb_paddles();
                     if changes.registry_scanned
                         && studio.real.set_usb(studio.tester.gamepad().usb.clone())
                         && !studio.debug_mode()
                     {
-                        if studio.dialog == Some(Dialog::Review) {
+                        if studio.dialog == Some(Dialog::Review) && studio.real.preview().is_none()
+                        {
                             studio.dialog = None;
                         }
                         cx.notify();
                     }
+                    let usb_input_changed = studio.poll_usb_paddles();
                     let slot_changed = studio.follow_live_profile();
-                    if changes.values || usb_input_changed || slot_changed {
+                    let progress_changed = studio.firmware.poll_progress();
+                    if changes.values || usb_input_changed || slot_changed || progress_changed {
                         cx.notify();
                     }
                     if studio.usb_paddles.running()
@@ -161,8 +167,10 @@ impl Studio {
         let active = window.is_window_active();
         let tester = Tester::new(active);
         Self::check_for_updates(window, cx);
+        let mut real = ProfileEditor::new(tester.gamepad().usb.clone());
+        real.restore_pending();
         Self {
-            real: ProfileEditor::new(tester.gamepad().usb.clone()),
+            real,
             #[cfg(debug_assertions)]
             demo: None,
             #[cfg(debug_assertions)]
@@ -182,6 +190,7 @@ impl Studio {
             paddle: None,
             hovered_control: None,
             dialog: None,
+            dialog_scroll: ScrollHandle::new(),
             dialog_origin: None,
             dialog_focus: std::array::from_fn(|_| cx.focus_handle()),
             popup: None,
@@ -189,8 +198,105 @@ impl Studio {
             diagram_focus: cx.focus_handle(),
             menu_focus: cx.focus_handle(),
             available_update: None,
+            update_status: None,
             _input_task: input_task,
         }
+    }
+
+    // An AppKit sheet exposes the selected profile to VoiceOver even though
+    // the diagram is drawn on a custom GPUI canvas.
+    fn profile_summary(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor();
+        let title = format!(
+            "Slot {} · {}",
+            editor.slot(),
+            profile::layer_name(editor.layout())
+        );
+        let mut lines = Vec::new();
+        if let Some(problem) = editor.write_unverified() {
+            lines.push(problem.to_owned());
+        }
+        if editor.needs_read() {
+            lines.push("Last USB read. Reconnect and read again.".into());
+        }
+        if editor.snapshot().is_none() {
+            lines.push("Connect one Elite Series 2 and choose Read from USB.".into());
+        }
+        for item in editor.assignments() {
+            let mut line = format!("{} — {}", item.input, output_label(&item.current));
+            let draft = editor.setting(item);
+            if draft != &item.current {
+                line.push_str(&format!(", draft {}", output_label(draft)));
+            }
+            lines.push(line);
+        }
+        let _answer = window.prompt(
+            gpui::PromptLevel::Info,
+            &title,
+            Some(&lines.join("\n")),
+            &["Close"],
+            cx,
+        );
+    }
+
+    fn dirty(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if self.demo.as_ref().is_some_and(ProfileEditor::has_draft) {
+            return true;
+        }
+        self.real.has_draft()
+    }
+
+    fn request_close(&self, cx: &mut App) -> bool {
+        if self.is_busy(cx) {
+            return false;
+        }
+        if self.dirty() {
+            crate::quit_guard::set_dirty(true);
+            cx.quit();
+            return false;
+        }
+        true
+    }
+
+    fn confirm_discard(&mut self, archive: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (question, detail, action) = if archive {
+            (
+                "Archive this write as unverified?",
+                "The backup and recovery record will be kept. Read the controller again before editing. This does not restore any pages.",
+                "Archive",
+            )
+        } else {
+            (
+                "Revert Slot 3 changes?",
+                "Unsaved changes in both paddle modes will be lost.",
+                "Revert",
+            )
+        };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            question,
+            Some(detail),
+            &["Cancel", action],
+            cx,
+        );
+        cx.spawn_in(window, async move |entity, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = entity.update_in(cx, |studio, window, cx| {
+                if archive {
+                    studio.editor_mut().archive_attempt();
+                    if studio.editor().write_unverified().is_none() {
+                        studio.close_dialog(window, cx);
+                    }
+                } else if studio.editor_mut().reset_draft() {
+                    studio.paddle = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn is_busy(&self, _: &App) -> bool {
@@ -300,9 +406,7 @@ impl Studio {
             let _ = entity.update_in(cx, |studio, window, cx| {
                 studio.real.set_usb(usb_devices());
                 studio.real.complete(result);
-                if studio.real.write_unverified().is_some()
-                    && matches!(studio.real.status(), Status::Failed(_))
-                {
+                if studio.real.write_unverified().is_some() {
                     studio.open_dialog(Dialog::Recovery, window, cx);
                 }
                 cx.notify();
@@ -317,6 +421,7 @@ impl Studio {
             self.dialog_origin = window.focused(cx);
         }
         self.dialog_focus[0].focus(window);
+        self.dialog_scroll = ScrollHandle::new();
         self.dialog = Some(dialog);
         cx.notify();
     }
@@ -342,17 +447,21 @@ impl Studio {
         self.close_dialog(window, cx);
     }
 
+    fn can_review(&self) -> bool {
+        !self.usb_paddles.running() && !self.firmware.is_busy() && self.editor().can_review()
+    }
+
     fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor().write_unverified().is_some() {
+        if !self.can_review() {
             return;
         }
+        self.editor_mut().select_slot(3);
+        self.paddle = None;
         if self.editor_mut().preview_draft() {
             if matches!(self.editor().status(), Status::Failed(_)) {
                 self.open_dialog(Dialog::Error, window, cx);
             } else {
-                if !self.usb_paddles.running() {
-                    self.editor_mut().confirm_write();
-                }
+                self.editor_mut().confirm_write();
                 self.open_dialog(Dialog::Review, window, cx);
             }
         }
@@ -409,6 +518,8 @@ impl Studio {
             return;
         }
         match choice {
+            Choice::Keep => return,
+            Choice::Input(input) if self.angle == Angle::Top => self.shoulder = input,
             Choice::Layer(layout) => {
                 self.editor_mut().set_layout(layout);
             }
@@ -459,6 +570,21 @@ impl Studio {
             }
             match key {
                 "escape" => self.cancel_dialog(window, cx),
+                "pageup" | "pagedown" | "home" | "end" => {
+                    let scroll = &self.dialog_scroll;
+                    let mut offset = scroll.offset();
+                    let page = (scroll.bounds().size.height - px(24.)).max(px(1.));
+                    let end = -scroll.max_offset().height;
+                    offset.y = match key {
+                        "pageup" => offset.y + page,
+                        "pagedown" => offset.y - page,
+                        "home" => px(0.),
+                        _ => end,
+                    }
+                    .clamp(end, px(0.));
+                    scroll.set_offset(offset);
+                    cx.notify();
+                }
                 "tab" => {
                     let diagnostics;
                     let order: &[usize] = match dialog {
@@ -469,15 +595,29 @@ impl Studio {
                         Dialog::Help if self.debug_mode() => &[2, 1, 3, 0],
                         #[cfg(debug_assertions)]
                         Dialog::Help if !self.real.is_busy() && !self.usb_paddles.running() => {
-                            &[1, 3, 0]
+                            &[1, 4, 3, 0]
                         }
+                        Dialog::Help if !self.is_busy(cx) => &[4, 3, 0],
                         Dialog::Help => &[3, 0],
                         Dialog::Review
                             if self.editor().is_confirming() && self.editor().can_write() =>
                         {
                             &[0, 1]
                         }
-                        Dialog::Recovery if self.can_read_profiles() => &[0, 1],
+                        Dialog::Recovery | Dialog::Error => {
+                            let mut order = vec![0];
+                            if dialog == Dialog::Recovery && self.can_read_profiles() {
+                                order.push(1);
+                            }
+                            if self.editor().backup().is_some() {
+                                order.push(2);
+                            }
+                            if dialog == Dialog::Recovery && self.editor().can_archive() {
+                                order.push(3);
+                            }
+                            diagnostics = order;
+                            &diagnostics
+                        }
                         Dialog::Firmware if self.firmware_has_action() => &[0, 1],
                         _ => &[0],
                     };
@@ -511,11 +651,18 @@ impl Studio {
 
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::quit_guard::set_dirty(self.dirty());
         let compact = window.viewport_size().width < px(COMPACT_WIDTH);
         if self.dialog.is_none()
             && let Some(origin) = self.dialog_origin.take()
         {
             origin.focus(window);
+        }
+        if self.dialog == Some(Dialog::Review)
+            && !self.editor().is_confirming()
+            && self.dialog_focus[1].is_focused(window)
+        {
+            self.dialog_focus[0].focus(window);
         }
         let update_banner = self.update_banner(cx);
         let mut panel_space = window.viewport_size();
@@ -528,8 +675,64 @@ impl Render for Studio {
             .id("studio")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .when(self.dialog.is_none() && self.popup.is_none(), |ui| {
+                ui.when(self.can_read_profiles(), |ui| {
+                    ui.on_action(cx.listener(|studio, _: &crate::ReadProfiles, window, cx| {
+                        studio.read_profiles(window, cx)
+                    }))
+                })
+                .when(self.can_review(), |ui| {
+                    ui.on_action(cx.listener(|studio, _: &crate::ReviewDraft, window, cx| {
+                        studio.review(window, cx)
+                    }))
+                })
+                .on_action(
+                    cx.listener(|studio, _: &crate::ProfileSummary, window, cx| {
+                        studio.profile_summary(window, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|studio, _: &crate::CheckAppUpdates, window, cx| {
+                        if studio.update_status.take().is_some() {
+                            studio.available_update = None;
+                            Self::check_for_updates(window, cx);
+                        }
+                        studio.open_dialog(Dialog::AppUpdates, window, cx);
+                    }),
+                )
+                .on_action(cx.listener(|studio, _: &crate::FirstSlot, _, cx| {
+                    if studio.select_viewing_slot(1) {
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(|studio, _: &crate::SecondSlot, _, cx| {
+                    if studio.select_viewing_slot(2) {
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(|studio, _: &crate::ThirdSlot, _, cx| {
+                    if studio.select_viewing_slot(3) {
+                        cx.notify();
+                    }
+                }))
+                .on_action(
+                    cx.listener(|studio, _: &crate::ShowDiagnostics, window, cx| {
+                        studio.open_dialog(Dialog::Diagnostics, window, cx)
+                    }),
+                )
+                .on_action(cx.listener(|studio, _: &crate::ShowFirmware, window, cx| {
+                    if !studio.debug_mode() && !studio.is_busy(cx) {
+                        studio.open_dialog(Dialog::Firmware, window, cx);
+                    }
+                }))
+                .on_action(cx.listener(
+                    |studio, _: &crate::ShowHelp, window, cx| {
+                        studio.open_dialog(Dialog::Help, window, cx)
+                    },
+                ))
+            })
             .on_action(cx.listener(|studio, _: &CloseWindow, window, cx| {
-                if !studio.is_busy(cx) {
+                if studio.request_close(cx) {
                     window.remove_window();
                 }
             }))
@@ -595,7 +798,13 @@ impl Studio {
                     .child(icon("controller", 24., TEXT))
                     .when(!compact, |ui| ui.child(title("Elite Studio", 16.))),
             )
-            .child(self.firmware_button(cx))
+            .child(
+                button("diagnostics", "Diagnostics", ButtonStyle::Normal, true).on_click(
+                    cx.listener(|studio, _, window, cx| {
+                        studio.open_dialog(Dialog::Diagnostics, window, cx)
+                    }),
+                ),
+            )
             .child(
                 button(
                     "read-usb",
@@ -641,6 +850,7 @@ impl Studio {
         } else {
             match editor.devices() {
                 Devices::None if self.tester.gamepad().bluetooth.present() => "Connected",
+                Devices::None if self.tester.gamepad().gamepad_available => "No Elite over USB",
                 Devices::None => "Disconnected",
                 Devices::One(_) => "Connected",
                 Devices::Multiple => "Multiple controllers",
@@ -672,13 +882,24 @@ impl Studio {
             )
         } else if matches!(editor.status(), Status::Failed(_)) {
             ("Profile operation failed".into(), ERROR)
+        } else if self.usb_paddles.running() && count > 0 {
+            ("Stop USB test to review".into(), WARNING)
         } else if editor.needs_read() {
             ("Read required".into(), WARNING)
         } else if matches!(editor.status(), Status::ReadReplacedDraft) {
             (
-                "Some draft changes could not be carried over".into(),
+                if editor.has_draft() {
+                    "Check both paddle modes"
+                } else {
+                    "Draft cleared after read"
+                }
+                .into(),
                 WARNING,
             )
+        } else if matches!(editor.status(), Status::RecoveryMatched) {
+            ("All 12 pages match the planned result".into(), STATUS_TEXT)
+        } else if matches!(editor.status(), Status::RecoveryOriginal) {
+            ("Original pages intact · Review draft".into(), STATUS_TEXT)
         } else if count > 0 {
             (
                 format!(
@@ -710,7 +931,7 @@ impl Studio {
             Status::WriteVerified(_) | Status::Failed(_) => true,
             _ => editor.write_unverified().is_some(),
         };
-        let review_enabled = editor.can_preview() && editor.write_unverified().is_none();
+        let review_enabled = self.can_review();
         row()
             .min_h(px(if compact { 74. } else { 51. }))
             .flex_none()
@@ -728,21 +949,36 @@ impl Studio {
                     .min_w(px(0.))
                     .when(compact, |ui| ui.w_full())
                     .child(icon(
-                        if bluetooth { "controller" } else { "usb" },
+                        if bluetooth || editor.is_demo() {
+                            "controller"
+                        } else {
+                            "usb"
+                        },
                         14.,
                         MUTED,
                     ))
-                    .child(caption(format!("{transport} · {device}")))
+                    .child(caption(if editor.is_demo() {
+                        device.to_owned()
+                    } else {
+                        format!("{transport} · {device}")
+                    }))
                     .child(div().w(px(1.)).h(px(12.)).bg(rgb(0x4a5158)))
                     .child(
                         div()
                             .id("profile-status")
                             .text_size(px(12.))
                             .text_color(rgb(color))
-                            .child(status)
+                            .child(if details {
+                                format!("{status} · Details…")
+                            } else {
+                                status
+                            })
                             .when(details, |ui| {
-                                ui.tab_index(0).cursor_pointer().on_click(cx.listener(
-                                    |studio, _, window, cx| {
+                                ui.tab_index(0)
+                                    .underline()
+                                    .focus(|style| style.text_color(rgb(ACCENT_BRIGHT)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|studio, _, window, cx| {
                                         let dialog = if studio.editor().write_unverified().is_some()
                                         {
                                             Dialog::Recovery
@@ -750,8 +986,7 @@ impl Studio {
                                             Dialog::Error
                                         };
                                         studio.open_dialog(dialog, window, cx);
-                                    },
-                                ))
+                                    }))
                             }),
                     ),
             )
@@ -761,22 +996,22 @@ impl Studio {
                     .ml_auto()
                     .when(compact, |ui| ui.ml_0().w_full())
                     .child(
-                        button("revert", "Revert", ButtonStyle::Quiet, editor.can_revert()).when(
+                        button(
+                            "revert",
+                            "Revert Slot 3…",
+                            ButtonStyle::Quiet,
                             editor.can_revert(),
-                            |ui| {
-                                ui.on_click(cx.listener(|studio, _, _, cx| {
-                                    if studio.editor_mut().reset_draft() {
-                                        studio.paddle = None;
-                                        cx.notify();
-                                    }
-                                }))
-                            },
-                        ),
+                        )
+                        .when(editor.can_revert(), |ui| {
+                            ui.on_click(cx.listener(|studio, _, window, cx| {
+                                studio.confirm_discard(false, window, cx)
+                            }))
+                        }),
                     )
                     .child(
                         button(
                             "review",
-                            "Review Changes…",
+                            "Review Slot 3…",
                             ButtonStyle::Primary,
                             review_enabled,
                         )
@@ -887,10 +1122,13 @@ impl Studio {
                 "Xbox Elite Series 2",
                 column().gap_3()
                     .child(caption("Connect the controller over USB-C and choose Read from USB to load its saved button and paddle assignments."))
-                    .child(caption("Click a strip to view its slot. The app follows the controller’s Profile button over Bluetooth or during a USB test."))
+                    .child(caption("Choose a numbered slot to view its assignments. The app follows the controller’s Profile button over Bluetooth or during a USB test."))
                     .child(caption("You can edit the Standard layer in Slot 3. Slots 1 and 2 and all Shift layers are read-only."))
                     .when(self.debug_mode(), |ui| self.debug_help(ui, cx)),
             ),
+            Dialog::AppUpdates => ("Elite Studio updates",column().gap_3()
+                .child(caption(concat!("Installed · ",env!("CARGO_PKG_VERSION"))))
+                .child(caption(self.update_status.clone().unwrap_or_else(||"Checking GitHub Releases…".into())))),
             Dialog::Diagnostics => ("Input diagnostics", diagnostics.expect("diagnostics dialog content")),
             Dialog::Firmware => ("Controller firmware", self.firmware_content()),
             Dialog::Review => ("Review changes", self.review_content()),
@@ -901,7 +1139,7 @@ impl Studio {
                     .child(caption(if self.debug_mode() {
                         "Read the demo profile to recover your draft and review it again."
                     } else {
-                        "Reconnect the controller and read the slots to check what was saved. Your draft is available for review after reading."
+                        "Read the original controller to compare all 12 pages. Editing stays locked until this attempt is resolved or archived."
                     }))
                     .when(!self.debug_mode(), |content| {
                         let failure = editor.write_unverified();
@@ -936,10 +1174,52 @@ impl Studio {
         )
         .track_focus(&self.dialog_focus[0])
         .on_click(cx.listener(|studio, _, window, cx| studio.cancel_dialog(window, cx)));
-        let actions = row().gap_2().justify_end().flex_none();
+        let destructive = kind == Dialog::Review
+            && editor.removes_last_keyboard_reference()
+            && !self.debug_mode();
+        let actions = row()
+            .gap_2()
+            .justify_end()
+            .flex_wrap()
+            .flex_none()
+            .when(
+                matches!(kind, Dialog::Recovery | Dialog::Error) && editor.backup().is_some(),
+                |ui| {
+                    ui.child(
+                        button(
+                            "show-backup",
+                            if editor.write_unverified().is_some() && !editor.can_archive() {
+                                "Show Backups"
+                            } else {
+                                "Show backup"
+                            },
+                            ButtonStyle::Normal,
+                            true,
+                        )
+                        .track_focus(&self.dialog_focus[2])
+                        .on_click(cx.listener(|studio, _, _, cx| {
+                            if let Some(path) = studio.editor().backup() {
+                                cx.reveal_path(&path);
+                            }
+                        })),
+                    )
+                },
+            )
+            .when(kind == Dialog::Recovery && editor.can_archive(), |ui| {
+                ui.child(
+                    button("archive", "Archive…", ButtonStyle::Quiet, true)
+                        .track_focus(&self.dialog_focus[3])
+                        .on_click(cx.listener(|studio, _, window, cx| {
+                            studio.confirm_discard(true, window, cx)
+                        })),
+                )
+            });
         let actions = match kind {
             Dialog::Help => self
                 .help_actions(actions, cx)
+                .when(!self.debug_mode(), |ui| {
+                    ui.child(self.firmware_button(cx).track_focus(&self.dialog_focus[4]))
+                })
                 .flex_wrap()
                 .child(
                     button(
@@ -957,7 +1237,11 @@ impl Studio {
             Dialog::Review => actions.child(close).child(
                 button(
                     "confirm-save",
-                    "Save to Slot 3",
+                    if destructive {
+                        "Remove F-keys & save"
+                    } else {
+                        "Save to Slot 3"
+                    },
                     ButtonStyle::Primary,
                     can_save,
                 )
@@ -985,7 +1269,7 @@ impl Studio {
                 }),
             ),
             Dialog::Firmware => self.firmware_actions(actions.child(close), cx),
-            Dialog::Error | Dialog::Diagnostics => actions.child(close),
+            Dialog::Error | Dialog::Diagnostics | Dialog::AppUpdates => actions.child(close),
         };
         div()
             .id("dialog-scrim")
@@ -1006,8 +1290,8 @@ impl Studio {
                     }))
                     .max_w_full()
                     .max_h(gpui::relative(0.9))
-                    .p(px(24.))
-                    .gap_4()
+                    .p(px(if compact { 16. } else { 24. }))
+                    .gap(px(if compact { 10. } else { 16. }))
                     .bg(rgb(0x30353a))
                     .border_1()
                     .border_color(rgb(0x5c646d))
@@ -1020,10 +1304,12 @@ impl Studio {
                     .child(
                         div()
                             .id("dialog-body")
+                            .track_scroll(&self.dialog_scroll)
                             .min_h(px(0.))
                             .overflow_y_scroll()
                             .child(content),
                     )
+                    .when(destructive, |ui| ui.child(caption("This removes the last function-key profile. Elite Studio cannot restore it.").text_color(rgb(ERROR)).flex_none()))
                     .child(actions),
             )
     }
@@ -1080,9 +1366,21 @@ impl Studio {
 
     fn review_content(&self) -> Div {
         let editor = self.editor();
+        let conflicts = editor.conflicts();
+        let experimental = editor.preview().is_some_and(|preview| {
+            preview.support == elite_profiles::SupportLevel::ExperimentalBootstrap
+        });
         column()
             .gap_3()
             .child(caption("Slot 3 · Standard layer"))
+            .when(!conflicts.is_empty(), |ui| ui.child(
+                caption(format!("Changed on the controller since your edit — {}. Saving replaces the newly read values.", conflicts.join(", "))).text_color(rgb(WARNING))))
+            .when(editor.needs_read(), |ui| {
+                ui.child(
+                    caption("This preview uses the last USB read. Read the connected controller to review its current profiles.")
+                        .text_color(rgb(WARNING)),
+                )
+            })
             .when_some(editor.preview(), |ui, preview| {
                 ui.child(column().children(preview.changes.iter().map(|change| {
                     row()
@@ -1099,37 +1397,31 @@ impl Studio {
                                 .child(output_label(&change.after)),
                         )
                 })))
-                .children(preview.conflicts.iter().map(|conflict| {
+                .children(preview.conflicts.iter().filter(|conflict| preview.changes.iter().any(|change| change.after == conflict.output)).map(|conflict| {
                     caption(format!(
                         "{} is assigned to {}.",
                         output_label(&conflict.output),
                         conflict.inputs.join(", ")
                     ))
                 }))
-                .when(preview.page_flags_changed && !self.debug_mode(), |ui| {
-                    ui.child(caption("This write also enables the custom profile flag."))
+                .when(preview.page_flags_changed && (!self.debug_mode() || experimental), |ui| {
+                    ui.child(caption(if experimental {
+                        "The preview includes the custom profile flag."
+                    } else {
+                        "This write also enables the custom profile flag."
+                    }))
                 })
             })
-            .when(
-                editor.removes_last_keyboard_reference() && !self.debug_mode(),
-                |ui| {
-                    ui.child(
-                        caption(
-                            "This will remove the last hardware profile with function-key paddles.",
-                        )
-                        .text_color(rgb(ERROR)),
-                    )
-                },
-            )
-            .child(caption(if self.usb_paddles.running() {
+            .when(experimental, |ui| {
+                ui.child(caption("Experimental first keyboard profile. Hardware testing is pending, so saving to the controller is disabled.").text_color(rgb(WARNING)))
+            })
+            .when(!experimental && !editor.needs_read(), |ui| ui.child(caption(if self.usb_paddles.running() {
                 "Wait for the USB paddle monitor to release the controller before saving."
-            } else if editor.needs_read() {
-                "Read the connected controller over USB before saving."
             } else if self.debug_mode() {
                 "Save these assignments to the demo profile for this session."
             } else {
                 "The app backs up all three slots, writes Slot 3 and verifies the result over USB."
-            }))
+            })))
     }
 }
 
@@ -1141,7 +1433,6 @@ enum ButtonStyle {
     Quiet,
     Selected,
     Draft,
-    ProfileStrip,
 }
 
 fn button(
@@ -1150,12 +1441,12 @@ fn button(
     style: ButtonStyle,
     enabled: bool,
 ) -> Stateful<Div> {
-    let quiet = matches!(style, ButtonStyle::Quiet | ButtonStyle::ProfileStrip);
+    let quiet = matches!(style, ButtonStyle::Quiet);
     let (top, bottom, border, ink) = match style {
         ButtonStyle::Normal => (0x484d54, 0x3d4249, 0x555b62, TEXT),
         ButtonStyle::Primary => (ACCENT, ACCENT, ACCENT, PRIMARY_INK),
         ButtonStyle::Secondary => (0x41474e, 0x41474e, 0x555b62, TEXT),
-        ButtonStyle::Quiet | ButtonStyle::ProfileStrip => (0, 0, 0, TEXT),
+        ButtonStyle::Quiet => (0, 0, 0, TEXT),
         ButtonStyle::Selected => (0x515962, 0x454d55, 0x5e6670, 0xf1f3f5),
         ButtonStyle::Draft => (ACCENT_SURFACE, ACCENT_SURFACE, ACCENT_BORDER, ACCENT_BRIGHT),
     };
@@ -1181,15 +1472,12 @@ fn button(
         .when(enabled, |ui| {
             ui.tab_index(0)
                 .cursor_pointer()
-                .focus(|style| style.border_color(rgb(ACCENT)))
+                .focus(|focus| focus.border_color(rgb(0xffffff)).border_2())
                 .hover(|ui| match style {
                     ButtonStyle::Primary => {
                         ui.bg(rgb(ACCENT_TEXT)).border_color(rgb(ACCENT_BRIGHT))
                     }
                     ButtonStyle::Draft => ui.bg(rgb(ACCENT_SELECTION)).border_color(rgb(ACCENT)),
-                    ButtonStyle::ProfileStrip => {
-                        ui.bg(rgba((ACCENT << 8) | 0x33)).border_color(rgba(0))
-                    }
                     _ => ui.bg(rgb(0x535a61)).border_color(rgb(0x737d88)),
                 })
         })

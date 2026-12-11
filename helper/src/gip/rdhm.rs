@@ -42,6 +42,7 @@ pub struct Component {
     pub flags: u32,
     pub target_address: u32,
     pub version: Version,
+    pub minimum: Version,
     pub data: Vec<u8>,
 }
 
@@ -56,6 +57,7 @@ pub struct Package {
     pub vendor_id: u16,
     pub product_id: u16,
     pub version: Version,
+    pub minimum: Version,
     pub components: Vec<Component>,
 }
 
@@ -109,6 +111,7 @@ impl Package {
                 flags: u32_at(entry + 4),
                 target_address: address,
                 version: Version::from_le(&bytes[entry + 0x18..entry + 0x20]),
+                minimum: Version::from_le(&bytes[entry + 0x20..entry + 0x28]),
                 data: data.to_vec(),
             });
         }
@@ -131,6 +134,7 @@ impl Package {
             vendor_id: u16::from_le_bytes([bytes[8], bytes[9]]),
             product_id: u16::from_le_bytes([bytes[10], bytes[11]]),
             version: Version::from_le(&bytes[0x0c..0x14]),
+            minimum: Version::from_le(&bytes[0x14..0x1c]),
             components,
         })
     }
@@ -144,6 +148,7 @@ impl Package {
         out[8..10].copy_from_slice(&self.vendor_id.to_le_bytes());
         out[10..12].copy_from_slice(&self.product_id.to_le_bytes());
         out[0x0c..0x14].copy_from_slice(&self.version.to_le());
+        out[0x14..0x1c].copy_from_slice(&self.minimum.to_le());
         out[0x1c..0x20].copy_from_slice(&(self.components.len() as u32).to_le_bytes());
         for (index, component) in self.components.iter().enumerate() {
             let entry = HEADER + index * ENTRY;
@@ -156,6 +161,7 @@ impl Package {
             out[entry + 0x10..entry + 0x14]
                 .copy_from_slice(&component.target_address.to_le_bytes());
             out[entry + 0x18..entry + 0x20].copy_from_slice(&component.version.to_le());
+            out[entry + 0x20..entry + 0x28].copy_from_slice(&component.minimum.to_le());
             out.extend_from_slice(&component.data);
         }
         out
@@ -172,7 +178,9 @@ mod tests {
             vendor_id: 0x045e,
             product_id: 0x0b12,
             version: Version([5, 23, 6, 0]),
+            minimum: Version([4, 10, 0, 0]),
             components: vec![Component {
+                minimum: Version([3, 6, 0, 0]),
                 id: 3,
                 flags: 0,
                 target_address: 0x1002_7000,

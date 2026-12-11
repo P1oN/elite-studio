@@ -36,6 +36,7 @@ pub struct SlotView {
     pub slot: u8,
     pub assignments: Vec<Assignment>,
     pub shift_assignments: Vec<Assignment>,
+    pub keyboard_support: SupportLevel,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -73,11 +74,23 @@ pub struct Conflict {
     pub inputs: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportLevel {
+    Supported,
+    ExperimentalBootstrap,
+    Unsupported,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Preview {
     pub changes: Vec<Change>,
     pub conflicts: Vec<Conflict>,
     pub page_flags_changed: bool,
+    pub support: SupportLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub write_restriction: Option<String>,
+    pub removes_last_keyboard_reference: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

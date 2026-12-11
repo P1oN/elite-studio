@@ -22,19 +22,24 @@ pub(crate) struct Packet<'a> {
     pub(crate) command: u8,
     flags: u8,
     sequence: u8,
+    pub(crate) frame_size: usize,
     pub(crate) payload: &'a [u8],
 }
 
 impl<'a> Packet<'a> {
     pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self> {
-        ensure!(bytes.len() >= 4, "Неполный заголовок GIP");
-        let end = 4 + usize::from(bytes[3]);
-        ensure!(end <= bytes.len(), "Неполный кадр GIP");
+        use crate::gip::frame::{FLAG_INIT_FRAG, Header};
+        let header = Header::parse(bytes).ok_or_else(|| anyhow::anyhow!("Неполный кадр GIP"))?;
+        ensure!(
+            header.total_or_offset.is_none() && bytes[1] & FLAG_INIT_FRAG == 0,
+            "Fragmented configuration/input report"
+        );
         Ok(Self {
             command: bytes[0],
             flags: bytes[1],
             sequence: bytes[2],
-            payload: &bytes[4..end],
+            frame_size: header.payload.end,
+            payload: &bytes[header.payload],
         })
     }
 
@@ -77,7 +82,8 @@ impl<'a> Packet<'a> {
 
     // Device and host sequence numbers are independent. Only op and page correlate the reply.
     pub(crate) fn answers(&self, request: &[u8]) -> bool {
-        self.command == CONFIG
+        !request.is_empty()
+            && self.command == CONFIG
             && self.payload.first() == request.first()
             && (!matches!(request[0], READ | WRITE) || self.payload.get(2) == request.get(1))
     }
@@ -158,6 +164,10 @@ mod tests {
 
     #[test]
     fn frame_length_rejects_truncation_and_excludes_usb_padding() {
+        assert!(Packet::parse(&[CONFIG, 0x80, 0, 2, 0, INIT, 0]).is_err());
+        let extended = Packet::parse(&[CONFIG, 0, 0, 0x82, 0, INIT, 0]).unwrap();
+        assert_eq!(extended.frame_size, 7);
+        assert_eq!(extended.payload, [INIT, 0]);
         assert!(Packet::parse(&[CONFIG, 0, 0, 3, INIT, 0]).is_err());
         assert!(Packet::parse(&[CONFIG, 0, 0]).is_err());
         assert_eq!(

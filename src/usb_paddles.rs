@@ -1,17 +1,12 @@
-use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
-    },
-    time::Duration,
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver},
 };
 
 use anyhow::Result;
 
 use crate::{
-    diagnostics::event,
-    profile_editor::PADDLES,
     tester::{ControllerButton, ControllerPress},
     transport,
 };
@@ -42,6 +37,9 @@ const BUTTONS: [(u32, &str); 17] = [
 #[derive(Default)]
 pub(crate) struct UsbGamepad {
     held: u32,
+    gamepad_seen: bool,
+    guide_seen: bool,
+    initial_buttons: u32,
     pub(crate) axes: [f32; 6],
     pub(crate) count: u64,
 }
@@ -73,11 +71,21 @@ impl UsbGamepad {
             | (self.held & GUIDE_BUTTON)
             | if lt > 100 { LEFT_TRIGGER } else { 0 }
             | if rt > 100 { RIGHT_TRIGGER } else { 0 };
+        if !std::mem::replace(&mut self.gamepad_seen, true) {
+            self.initial_buttons |= mask & !GUIDE_BUTTON;
+            self.held = mask;
+            return None;
+        }
         self.update_buttons(mask)
     }
 
     fn guide(&mut self, pressed: bool) -> Option<ControllerPress> {
         let mask = (self.held & !GUIDE_BUTTON) | if pressed { GUIDE_BUTTON } else { 0 };
+        if !std::mem::replace(&mut self.guide_seen, true) {
+            self.initial_buttons |= mask & GUIDE_BUTTON;
+            self.held = mask;
+            return None;
+        }
         self.update_buttons(mask)
     }
 
@@ -87,12 +95,6 @@ impl UsbGamepad {
         for (mask, name) in BUTTONS {
             if pressed & mask != 0 {
                 self.count = self.count.saturating_add(1);
-                event(
-                    "usb.input_button",
-                    name,
-                    Duration::ZERO,
-                    self.count as usize,
-                );
                 last = Some(ControllerPress {
                     button: ControllerButton::UsbButton(name),
                     count: self.count,
@@ -106,6 +108,7 @@ impl UsbGamepad {
 #[derive(Default)]
 pub(crate) struct UsbPaddles {
     capture: Option<Capture>,
+    initial_paddles: Option<u8>,
     pub(crate) counts: [u64; 4],
     pub(crate) held: u8,
     pub(crate) ready: bool,
@@ -126,7 +129,26 @@ impl Drop for Capture {
     }
 }
 
+const MAX_REPORTS: usize = 512;
+
 impl UsbPaddles {
+    // A switch already down in its first report might be a real first
+    // press. Report it separately since no preceding release was observed.
+    pub(crate) fn initial_holds(&self) -> Vec<&'static str> {
+        BUTTONS
+            .into_iter()
+            .filter(|(mask, _)| self.gamepad.initial_buttons & mask != 0)
+            .map(|(_, name)| name)
+            .chain(
+                crate::profile_editor::PADDLES
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| self.initial_paddles.unwrap_or_default() & (1 << i) != 0)
+                    .map(|(_, name)| name),
+            )
+            .collect()
+    }
+
     pub(crate) fn running(&self) -> bool {
         self.capture.is_some()
     }
@@ -138,7 +160,7 @@ impl UsbPaddles {
     }
 
     pub(crate) fn start(&mut self) -> impl FnOnce() -> Result<()> + Send + 'static {
-        let (sender, reports) = mpsc::channel();
+        let (sender, reports) = mpsc::sync_channel(MAX_REPORTS);
         let stop = Arc::new(AtomicBool::new(false));
         *self = Self {
             capture: Some(Capture {
@@ -169,19 +191,30 @@ impl UsbPaddles {
         let Some(capture) = &self.capture else {
             return (false, None);
         };
-        let mut changed = false;
-        let mut paddle = None;
-        let mut gamepad = None;
-        for [kind, payload @ ..] in capture.reports.try_iter() {
+        let display = |state: &Self| {
+            (
+                state.ready,
+                state.reports_seen,
+                state.held,
+                state.profile_slot,
+                state.gamepad.held,
+                state.gamepad.initial_buttons,
+                state.initial_paddles,
+                crate::input::displayed_axes(state.gamepad.axes),
+            )
+        };
+        let before = display(self);
+        let mut last = None;
+        for [kind, payload @ ..] in capture.reports.try_iter().take(MAX_REPORTS) {
             match kind {
                 wire::READY => self.ready = true,
                 wire::GAMEPAD => {
                     self.reports_seen = true;
-                    gamepad = self.gamepad.observe(payload).or(gamepad);
+                    last = self.gamepad.observe(payload).or(last);
                 }
                 wire::GUIDE => {
                     self.reports_seen = true;
-                    gamepad = self.gamepad.guide(payload[0] != 0).or(gamepad);
+                    last = self.gamepad.guide(payload[0] != 0).or(last);
                 }
                 wire::PROFILE_SLOT if payload[0] <= 3 => {
                     self.reports_seen = true;
@@ -190,24 +223,29 @@ impl UsbPaddles {
                 wire::PADDLES => {
                     self.reports_seen = true;
                     let held = payload[0] & 0x0f;
+                    if self.initial_paddles.is_none() {
+                        self.initial_paddles = Some(held);
+                        self.held = held;
+                    }
                     let pressed = held & !std::mem::replace(&mut self.held, held);
-                    for (index, (count, name)) in self.counts.iter_mut().zip(PADDLES).enumerate() {
+                    let mut paddle = None;
+                    for (index, count) in self.counts.iter_mut().enumerate() {
                         if pressed & (1 << index) != 0 {
                             *count = count.saturating_add(1);
                             paddle = Some(index);
-                            event("usb.input_paddle", name, Duration::ZERO, *count as usize);
                         }
+                    }
+                    if let Some(index) = paddle {
+                        last = Some(ControllerPress {
+                            button: ControllerButton::UsbPaddle(index),
+                            count: self.counts.into_iter().fold(0, u64::saturating_add),
+                        });
                     }
                 }
                 _ => continue,
             }
-            changed = true;
         }
-        let paddle_press = paddle.map(|index| ControllerPress {
-            button: ControllerButton::UsbPaddle(index),
-            count: self.counts.into_iter().fold(0, u64::saturating_add),
-        });
-        (changed, paddle_press.or(gamepad))
+        (last.is_some() || before != display(self), last)
     }
 }
 
@@ -227,6 +265,7 @@ mod tests {
         };
         let mut button_report = wire::Message::default();
         button_report[0] = wire::GAMEPAD;
+        sender.send(button_report).unwrap();
         button_report[1] = 0x10;
         button_report[3..5].copy_from_slice(&1023u16.to_le_bytes());
         button_report[7..9].copy_from_slice(&i16::MIN.to_le_bytes());
@@ -241,6 +280,7 @@ mod tests {
 
         let mut paddle_report = wire::Message::default();
         paddle_report[0] = wire::PADDLES;
+        sender.send(paddle_report).unwrap();
         paddle_report[1] = 8;
         sender.send(paddle_report).unwrap();
         let (_, press) = input.poll();
@@ -250,6 +290,7 @@ mod tests {
 
         let mut guide = wire::Message::default();
         guide[0] = wire::GUIDE;
+        sender.send(guide).unwrap();
         guide[1] = 1;
         sender.send(guide).unwrap();
         let (_, press) = input.poll();
@@ -266,6 +307,88 @@ mod tests {
         }
         input.complete(Ok(()));
         assert_eq!(input.profile_slot, None);
+    }
+
+    #[test]
+    fn already_held_inputs_are_visible_but_not_counted_as_edges() {
+        let (tx, reports) = mpsc::channel();
+        let mut input = UsbPaddles {
+            capture: Some(Capture {
+                reports,
+                stop: Arc::default(),
+            }),
+            ..Default::default()
+        };
+        let mut msg = wire::Message::default();
+        for (kind, mask) in [(wire::PADDLES, 1), (wire::GAMEPAD, 16), (wire::GUIDE, 1)] {
+            msg[0] = kind;
+            msg[1] = mask;
+            tx.send(msg).unwrap();
+        }
+        assert_eq!(input.poll(), (true, None));
+        assert_eq!(input.initial_holds(), ["A", "Xbox", "P1"]);
+        assert_eq!(input.held, 1);
+        assert_eq!(input.counts, [0; 4]);
+        assert_eq!(input.gamepad.count, 0);
+        msg[0] = wire::PADDLES;
+        for mask in [0, 1, 1] {
+            msg[1] = mask;
+            tx.send(msg).unwrap();
+        }
+        assert!(input.poll().1.is_some());
+        assert_eq!(input.counts, [1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn review_latest_raw_press_uses_arrival_order() {
+        let (tx, reports) = mpsc::channel();
+        let mut input = UsbPaddles {
+            capture: Some(Capture {
+                reports,
+                stop: Arc::default(),
+            }),
+            ..Default::default()
+        };
+        let mut msg = wire::Message::default();
+        for kind in [wire::PADDLES, wire::GAMEPAD] {
+            msg[0] = kind;
+            tx.send(msg).unwrap();
+        }
+        msg[0] = wire::PADDLES;
+        msg[1] = 1;
+        tx.send(msg).unwrap();
+        msg[0] = wire::GAMEPAD;
+        msg[1] = 0x10;
+        tx.send(msg).unwrap();
+        let (_, press) = input.poll();
+        assert_eq!(press.unwrap().button, ControllerButton::UsbButton("A"));
+    }
+    #[test]
+    fn cycle2_usb_jitter_preserves_samples_without_repainting() {
+        let (tx, reports) = mpsc::channel();
+        let mut input = UsbPaddles {
+            capture: Some(Capture {
+                reports,
+                stop: Arc::default(),
+            }),
+            ..Default::default()
+        };
+        let mut report = wire::Message::default();
+        report[0] = wire::GAMEPAD;
+        tx.send(report).unwrap();
+        assert!(input.poll().0);
+        report[7] = 1;
+        tx.send(report).unwrap();
+        assert!(!input.poll().0);
+        assert!(input.gamepad.axes[0] > 0.);
+        for raw in [2621i16, 2622] {
+            report[7..9].copy_from_slice(&raw.to_le_bytes());
+            tx.send(report).unwrap();
+            assert!(input.poll().0);
+        }
+        report[1] = 0x10;
+        tx.send(report).unwrap();
+        assert!(input.poll().0);
     }
 }
 pub(crate) mod wire;

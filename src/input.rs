@@ -22,15 +22,23 @@ use objc2_io_kit::{
 };
 
 pub const AXIS_NAMES: [&str; 6] = ["LX", "LY", "RX", "RY", "LT", "RT"];
+pub(crate) fn active_axes([lx, ly, rx, ry, lt, rt]: [f32; 6]) -> [bool; 4] {
+    [lx.hypot(ly), rx.hypot(ry), lt, rt].map(|v| v > 0.08)
+}
+
+// Capture both diagnostic precision and control highlights. A stick can
+// cross the activation radius without changing its rounded coordinates.
+pub(crate) fn displayed_axes(axes: [f32; 6]) -> ([i16; 6], [bool; 4]) {
+    (axes.map(|v| (v * 100.).round() as i16), active_axes(axes))
+}
+
 const PADDLE_NAMES: [&str; 4] = ["P1", "P2", "P3", "P4"];
-const ELITE_NAME: &str = "Xbox Elite Wireless Controller Series 2";
 const MICROSOFT: i32 = 0x045e;
 const ELITE_USB: i32 = 0x0b00;
 const ELITE_BLE: i32 = 0x0b22;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GamepadState {
-    pub name: Option<String>,
     pub gamepad_name: Option<String>,
     pub is_elite: bool,
     pub gamepad_available: bool,
@@ -135,10 +143,6 @@ impl GamepadInput {
             .unwrap_or_default();
         result.usb = self.registry.usb.clone();
         result.bluetooth = self.registry.bluetooth;
-        if result.usb.devices.present() || result.bluetooth.present() {
-            result.name = Some(ELITE_NAME.to_owned());
-            result.is_elite = true;
-        }
         result
     }
 }
@@ -334,7 +338,6 @@ impl Gamepad {
             );
         }
         GamepadState {
-            name: Some(self.name.clone()),
             gamepad_name: Some(self.name.clone()),
             is_elite: self.is_elite,
             gamepad_available: true,

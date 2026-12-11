@@ -34,26 +34,56 @@ pub struct Packet {
     pub payload: Vec<u8>,
 }
 
-impl Packet {
+/// Shared by the low-allocation input path, configuration and UFU.
+pub(crate) struct Header {
+    pub payload: std::ops::Range<usize>,
+    pub total_or_offset: Option<u32>,
+}
+
+impl Header {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < 4 {
-            return None;
-        }
+        let flags = *bytes.get(1)?;
         let mut pos = 3;
         let length = read_varint(bytes, &mut pos)? as usize;
-        let total_or_offset = if bytes[1] & FLAG_FRAGMENT != 0 {
+        let total_or_offset = if flags & FLAG_FRAGMENT != 0 {
             Some(read_varint(bytes, &mut pos)?)
         } else {
             None
         };
-        let payload = bytes.get(pos..pos.checked_add(length)?)?.to_vec();
-        Some(Self {
-            command: bytes[0],
-            flags: bytes[1],
-            sequence: bytes[2],
+        let end = pos.checked_add(length)?;
+        (end <= bytes.len()).then_some(Self {
+            payload: pos..end,
             total_or_offset,
-            payload,
         })
+    }
+}
+
+impl Packet {
+    #[cfg(test)]
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        Self::split(bytes).map(|(packet, _)| packet)
+    }
+
+    pub fn split(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        let header = Header::parse(bytes)?;
+        let tail = &bytes[header.payload.end..];
+        Some((
+            Self {
+                command: bytes[0],
+                flags: bytes[1],
+                sequence: bytes[2],
+                total_or_offset: header.total_or_offset,
+                payload: bytes[header.payload].to_vec(),
+            },
+            tail,
+        ))
+    }
+
+    // Elite also sends external paddle reports under command 0x0c.
+    pub fn is_firmware_response(&self) -> bool {
+        self.command == CMD_FIRMWARE
+            && !self.is_fragment()
+            && self.flags & !FLAG_ACME == FLAG_SYSTEM
     }
 
     pub fn wants_ack(&self) -> bool {

@@ -1,7 +1,8 @@
 use super::*;
 use crate::profile_io::{ProfileDevice, apply, read};
 use elite_profiles::{
-    ApplyRequest, DeviceSnapshot, Edit, Pages, Preview, Snapshot, decode_snapshot, page_order,
+    ApplyRequest, DeviceSnapshot, Edit, Pages, Preview, Snapshot, SupportLevel, decode_snapshot,
+    page_order,
 };
 
 fn request() -> EditRequest {
@@ -27,6 +28,15 @@ fn apply_request() -> ApplyRequest {
         device_id: "session-1".into(),
         request: request(),
     }
+}
+
+fn bootstrap_apply_request() -> ApplyRequest {
+    let mut apply = apply_request();
+    apply.request.snapshot = serde_json::from_str(include_str!(
+        "../testdata/profiles-no-keyboard-reference.json"
+    ))
+    .unwrap();
+    apply
 }
 
 fn wire(value: &impl Serialize) -> String {
@@ -191,6 +201,7 @@ fn partial_writes_and_disconnections_do_not_retry() {
         usb.fail_write = fail_write;
         let error = apply(&req, || Ok(&mut usb)).unwrap_err();
         assert!(error.to_string().contains(message));
+        assert_eq!(error.is::<crate::profile_io::BeforeWrite>(), writes == 0);
         assert_eq!(usb.writes, writes);
     }
 }
@@ -213,7 +224,9 @@ fn preview_is_offline_and_read_and_apply_bind_to_the_device_after_release() {
     run(&["preview".into(), wire(&req)], &mut bytes, no_device).unwrap();
     let expected = plan(&req).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json.as_object().unwrap().len(), 3);
+    assert_eq!(json["support"], "supported");
+    assert_eq!(json["removes_last_keyboard_reference"], false);
+    assert!(json.get("write_restriction").is_none());
     assert!(json.get("assignments").is_none());
     assert_eq!(
         serde_json::from_slice::<Preview>(&bytes).unwrap(),
@@ -240,6 +253,186 @@ fn preview_is_offline_and_read_and_apply_bind_to_the_device_after_release() {
     let after: DeviceSnapshot = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(after.device_id, "session-c");
     assert_eq!(after.snapshot, expected.expected);
+}
+
+#[test]
+fn experimental_bootstrap_apply_is_rejected() {
+    let apply = bootstrap_apply_request();
+    let mut output = Vec::new();
+    run(
+        &["preview".into(), wire(&apply.request)],
+        &mut output,
+        no_device,
+    )
+    .unwrap();
+    let preview: Preview = serde_json::from_slice(&output).unwrap();
+    assert_eq!(preview.support, SupportLevel::ExperimentalBootstrap);
+    assert_eq!(preview.changes.len(), 4);
+    output.clear();
+    let error = run(&["apply".into(), wire(&apply)], &mut output, no_device).unwrap_err();
+    assert_eq!(
+        preview.write_restriction.as_deref(),
+        Some(error.to_string().as_str())
+    );
+    assert!(output.is_empty());
+}
+
+#[test]
+fn experimental_bootstrap_sends_no_usb_commands() {
+    let apply = bootstrap_apply_request();
+    let mut usb = FakeDevice::from(&apply.request.snapshot, 1);
+    let mut opened = false;
+    let result = run(&["apply".into(), wire(&apply)], io::sink(), |_| {
+        opened = true;
+        Ok(&mut usb)
+    });
+    assert!(result.is_err());
+    assert!(!opened);
+    assert!(usb.reads.is_empty());
+    assert_eq!(usb.writes, 0);
+}
+
+#[test]
+fn alternate_marker_blocks_gamepad_apply_before_opening_usb() {
+    let mut apply = bootstrap_apply_request();
+    apply.request.edits = vec![Edit {
+        input: "P1".into(),
+        output: "pad:4".into(),
+    }];
+    assert_eq!(
+        plan(&apply.request).unwrap().preview.support,
+        SupportLevel::Supported
+    );
+
+    let mut usb = FakeDevice::from(&apply.request.snapshot, 1);
+    usb.pages.get_mut(&0x24).unwrap()[55] = 0x80;
+    let readback = read(&mut usb).unwrap();
+    apply.device_id = readback.device_id;
+    apply.request.snapshot = readback.snapshot;
+
+    let mut output = Vec::new();
+    let preview_error = run(
+        &["preview".into(), wire(&apply.request)],
+        &mut output,
+        no_device,
+    )
+    .unwrap_err();
+    let apply_error = run(&["apply".into(), wire(&apply)], &mut output, no_device).unwrap_err();
+    assert!(apply_error.to_string().contains("байте 55"));
+    assert_eq!(apply_error.to_string(), preview_error.to_string());
+    assert!(output.is_empty());
+    assert_eq!(usb.writes, 0);
+}
+
+#[test]
+fn reference_with_unknown_flag_from_usb_read_never_opens_apply_session() {
+    let mut apply = apply_request();
+    let mut usb = FakeDevice::from(&apply.request.snapshot, 1);
+    usb.pages.get_mut(&0x20).unwrap()[0] = 0xff;
+    let readback = read(&mut usb).unwrap();
+    apply.device_id = readback.device_id;
+    apply.request.snapshot = readback.snapshot;
+
+    let mut output = Vec::new();
+    run(
+        &["preview".into(), wire(&apply.request)],
+        &mut output,
+        no_device,
+    )
+    .unwrap();
+    let preview: Preview = serde_json::from_slice(&output).unwrap();
+    assert_eq!(preview.support, SupportLevel::ExperimentalBootstrap);
+    let error = run(&["apply".into(), wire(&apply)], io::sink(), no_device).unwrap_err();
+    assert_eq!(
+        preview.write_restriction.as_deref(),
+        Some(error.to_string().as_str())
+    );
+    assert_eq!(usb.writes, 0);
+}
+
+#[test]
+fn substituted_reference_fails_live_source_check() {
+    let apply = apply_request();
+    let mut usb = FakeDevice::from(&bootstrap_apply_request().request.snapshot, 1);
+    assert_eq!(
+        plan(&apply.request).unwrap().preview.support,
+        SupportLevel::Supported
+    );
+    let error = run(&["apply".into(), wire(&apply)], io::sink(), |_| {
+        Ok(&mut usb)
+    })
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("содержимое контроллера изменилось")
+    );
+    assert_eq!(usb.reads, (1..=3).flat_map(page_order).collect::<Vec<_>>());
+    assert_eq!(usb.writes, 0);
+}
+
+#[test]
+fn experimental_policy_cannot_be_overridden_by_request() {
+    let apply = serde_json::to_value(bootstrap_apply_request()).unwrap();
+    for (path, field, value) in [
+        ("", "support", serde_json::json!("supported")),
+        ("/request", "support", serde_json::json!("supported")),
+        ("/request", "write_restriction", serde_json::Value::Null),
+        ("/request", "force", serde_json::json!(true)),
+        ("/request", "layout", serde_json::json!("shift")),
+        (
+            "",
+            "experiment_approval",
+            serde_json::json!({ "nonce": "once" }),
+        ),
+    ] {
+        let mut forged = apply.clone();
+        forged.pointer_mut(path).unwrap()[field] = value;
+        let error = run(&["apply".into(), wire(&forged)], io::sink(), no_device).unwrap_err();
+        assert!(error.to_string().contains("неверный формат запроса"));
+    }
+    for flag in ["--force", "--debug"] {
+        assert!(
+            run(
+                &["apply".into(), wire(&apply), flag.into()],
+                io::sink(),
+                no_device
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn synthetic_preview_cannot_be_promoted_to_hardware_snapshot() {
+    let mut apply = bootstrap_apply_request();
+    let mut usb = FakeDevice::from(&apply.request.snapshot, 1);
+    let mut output = Vec::new();
+    run(
+        &["preview".into(), wire(&apply.request)],
+        &mut output,
+        no_device,
+    )
+    .unwrap();
+    assert!(serde_json::from_slice::<DeviceSnapshot>(&output).is_err());
+
+    // Even with the real device identity and a valid subsequent edit, the
+    // offline expected image cannot stand in for a live read of the source.
+    apply.request.snapshot = plan(&apply.request).unwrap().expected;
+    apply.request.edits = vec![Edit {
+        input: "P1".into(),
+        output: "key:1".into(),
+    }];
+    let error = run(&["apply".into(), wire(&apply)], io::sink(), |_| {
+        Ok(&mut usb)
+    })
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("содержимое контроллера изменилось")
+    );
+    assert_eq!(usb.writes, 0);
 }
 
 #[test]

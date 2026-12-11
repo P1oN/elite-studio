@@ -22,7 +22,9 @@
         {"input": "P4", "before": {"value": "pad:6", "label": "X"}, "after": {"value": "key:12", "label": "F12"}}
       ],
       "conflicts": [],
-      "page_flags_changed": true
+      "page_flags_changed": true,
+      "support": "supported",
+      "removes_last_keyboard_reference": false
     }
   },
   {
@@ -46,7 +48,9 @@
         {"output": {"value": "pad:7", "label": "Y"}, "inputs": ["P2", "Y"]},
         {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X"]}
       ],
-      "page_flags_changed": true
+      "page_flags_changed": true,
+      "support": "supported",
+      "removes_last_keyboard_reference": false
     }
   },
   {
@@ -73,7 +77,9 @@
         {"output": {"value": "pad:4", "label": "A"}, "inputs": ["P3", "A"]},
         {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X", "D-pad Left"]}
       ],
-      "page_flags_changed": true
+      "page_flags_changed": true,
+      "support": "supported",
+      "removes_last_keyboard_reference": false
     }
   },
   {
@@ -100,7 +106,9 @@
         {"output": {"value": "key:10", "label": "F10"}, "inputs": ["P1", "P2"]},
         {"output": {"value": "pad:5", "label": "B"}, "inputs": ["A", "B"]}
       ],
-      "page_flags_changed": false
+      "page_flags_changed": false,
+      "support": "supported",
+      "removes_last_keyboard_reference": false
     }
   },
   {
@@ -132,7 +140,39 @@
         {"output": {"value": "pad:7", "label": "Y"}, "inputs": ["P2", "Y"]},
         {"output": {"value": "pad:6", "label": "X"}, "inputs": ["P4", "X"]}
       ],
-      "page_flags_changed": false
+      "page_flags_changed": false,
+      "support": "supported",
+      "removes_last_keyboard_reference": false
+    }
+  },
+  {
+    "name": "bootstrap_keyboard_without_reference",
+    "source_fixture": "no_keyboard_reference",
+    "source_pages": {},
+    "edits": [
+      {"input": "P1", "output": "key:9"},
+      {"input": "P2", "output": "key:10"},
+      {"input": "P3", "output": "key:8"},
+      {"input": "P4", "output": "key:12"}
+    ],
+    "expected_pages": {
+      "24": "11424341450405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000c00300",
+      "2a": "11050704060405060708090a0b0c0d0e0f000000000000000000000064646464ff00ff000000ff00ff00000064ff00000030300000000000",
+      "25": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000",
+      "2b": "112b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf2b2b7f7fbfbf000000000000000000000000000000000000"
+    },
+    "preview": {
+      "changes": [
+        {"input": "P1", "before": {"value": "pad:5", "label": "B"}, "after": {"value": "key:9", "label": "F9"}},
+        {"input": "P2", "before": {"value": "pad:7", "label": "Y"}, "after": {"value": "key:10", "label": "F10"}},
+        {"input": "P3", "before": {"value": "pad:4", "label": "A"}, "after": {"value": "key:8", "label": "F8"}},
+        {"input": "P4", "before": {"value": "pad:6", "label": "X"}, "after": {"value": "key:12", "label": "F12"}}
+      ],
+      "conflicts": [],
+      "page_flags_changed": true,
+      "support": "experimental_bootstrap",
+      "removes_last_keyboard_reference": false,
+      "write_restriction": "Первый F-профиль доступен только для предпросмотра. Запись на контроллер не подтверждена аппаратными испытаниями."
     }
   }
 ]

@@ -2,7 +2,7 @@ use gpui::{Context, Div, Stateful, Window, prelude::*, rgb};
 
 use crate::{
     firmware::{self, Comparison},
-    firmware_wire::Version,
+    firmware_wire::{Progress, Version},
     input::{Devices, usb_devices},
 };
 
@@ -14,14 +14,35 @@ pub(super) enum State {
     Idle,
     Checking,
     Compared(Comparison),
-    Installing,
+    Installing {
+        socket: std::os::unix::net::UnixDatagram,
+        stage: Option<Progress>,
+    },
     Installed(Version),
     Failed(String),
+    Unverified(String),
 }
 
 impl State {
+    pub(super) fn poll_progress(&mut self) -> bool {
+        let Self::Installing { socket, stage } = self else {
+            return false;
+        };
+        let previous = *stage;
+        let mut message = [0; 128];
+        for _ in 0..32 {
+            let Ok(size) = socket.recv(&mut message) else {
+                break;
+            };
+            if let Ok(update) = serde_json::from_slice::<Progress>(&message[..size]) {
+                *stage = Some(update);
+            }
+        }
+        *stage != previous
+    }
+
     pub(super) fn is_busy(&self) -> bool {
-        matches!(self, Self::Checking | Self::Installing)
+        matches!(self, Self::Checking | Self::Installing { .. })
     }
 }
 
@@ -34,7 +55,13 @@ enum Action {
 impl Studio {
     pub(super) fn firmware_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let enabled = !self.debug_mode() && !self.real.is_busy() && !self.firmware.is_busy();
-        button("firmware", "Firmware…", ButtonStyle::Normal, enabled).when(enabled, |ui| {
+        button(
+            "firmware",
+            "Controller firmware…",
+            ButtonStyle::Normal,
+            enabled,
+        )
+        .when(enabled, |ui| {
             ui.on_click(cx.listener(|studio, _, window, cx| {
                 studio.open_dialog(Dialog::Firmware, window, cx);
             }))
@@ -42,7 +69,11 @@ impl Studio {
     }
 
     fn firmware_action(&self) -> Option<Action> {
-        if self.real.is_busy() || self.usb_paddles.running() || self.debug_mode() {
+        if self.real.is_busy()
+            || self.real.write_unverified().is_some()
+            || self.usb_paddles.running()
+            || self.debug_mode()
+        {
             return None;
         }
         let usb = &self.tester.gamepad().usb;
@@ -50,9 +81,13 @@ impl Studio {
             .serial()
             .filter(|_| matches!(usb.devices, Devices::One(_)))?;
         match &self.firmware {
-            State::Idle | State::Failed(_) => Some(Action::Check),
+            State::Idle | State::Failed(_) | State::Unverified(_) => Some(Action::Check),
             State::Compared(comparison) if comparison.serial() != serial => Some(Action::Check),
-            State::Compared(comparison) if comparison.can_install() => Some(Action::Install),
+            State::Compared(comparison)
+                if crate::firmware_wire::INSTALL_ENABLED && comparison.can_install() =>
+            {
+                Some(Action::Install)
+            }
             _ => None,
         }
     }
@@ -67,13 +102,25 @@ impl Studio {
         match &self.firmware {
             State::Idle => {
                 content = content.child(caption(
-                    "Check Microsoft’s catalog for Xbox Elite Series 2 firmware.",
+                    "Compare installed versions with Microsoft’s catalog. Checking does not install firmware.",
                 ));
             }
             State::Checking => {
                 content = content.child(caption("Downloading the Microsoft package and reading the controller’s firmware versions…"));
             }
-            State::Installing => {
+            State::Installing { stage, .. } => {
+                let label = match stage {
+                    None => "Waiting for authorization and the controller…".to_owned(),
+                    Some(Progress::Component { id, done, total }) => {
+                        format!("Component {id} · {done} of {total} bytes processed")
+                    }
+                    Some(Progress::Restarting) => "Waiting for the controller to restart…".into(),
+                    Some(Progress::Reconnected) => "Controller reconnected".into(),
+                    Some(Progress::CheckingVersions) => "Checking installed versions…".into(),
+                    Some(Progress::RetryingRead) => "Retrying a read…".into(),
+                    Some(Progress::Verifying) => "Verifying versions after restart…".into(),
+                };
+                content = content.child(caption(label));
                 content = content
                     .child(caption("Installing and verifying the firmware. The controller may restart more than once."))
                     .child(caption("Keep the controller connected and your Mac awake. This can take several minutes.").text_color(rgb(WARNING)));
@@ -85,6 +132,10 @@ impl Studio {
                         version_text(*version)
                     )))
                     .child(caption("Read from USB to refresh your hardware profiles."));
+            }
+            State::Unverified(error) => {
+                content = content.child(caption("Installation unverified. Reconnect over USB and compare versions before attempting any further update.").text_color(rgb(WARNING)))
+                    .child(caption(error.clone()).text_color(rgb(ERROR)));
             }
             State::Failed(error) => {
                 content = content.child(caption(error.clone()).text_color(rgb(ERROR)));
@@ -115,6 +166,8 @@ impl Studio {
                         caption("This package would downgrade a firmware component.")
                             .text_color(rgb(WARNING)),
                     );
+                } else if comparison.can_install() && !crate::firmware_wire::INSTALL_ENABLED {
+                    content = content.child(caption("Update available. This build only compares versions. Use Xbox Accessories to install firmware."));
                 } else if comparison.can_install() {
                     content = content
                         .child(caption("Installation is experimental on Elite Series 2. An interruption can leave the controller unusable.").text_color(rgb(WARNING)))
@@ -125,7 +178,9 @@ impl Studio {
             }
         }
         if !self.firmware.is_busy() {
-            if self.usb_paddles.running() {
+            if self.real.write_unverified().is_some() {
+                content = content.child(caption("Resolve the interrupted profile write first."));
+            } else if self.usb_paddles.running() {
                 content = content.child(caption(
                     "Close this dialog and stop the USB test to continue.",
                 ));
@@ -213,8 +268,17 @@ impl Studio {
                     cx.notify();
                     return;
                 }
-                self.firmware = State::Installing;
-                self.real.invalidate_usb_snapshot();
+                let Ok(socket) = comparison.progress_socket() else {
+                    self.firmware = State::Failed(
+                        "Could not start firmware progress monitoring. No update started.".into(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                self.firmware = State::Installing {
+                    socket,
+                    stage: None,
+                };
                 cx.background_spawn(
                     async move { (comparison.install().map(State::Installed), guard) },
                 )
@@ -226,8 +290,19 @@ impl Studio {
             let (result, _guard) = work.await;
             let _ = entity.update_in(cx, |studio, _, cx| {
                 studio.real.set_usb(usb_devices());
-                studio.firmware =
-                    result.unwrap_or_else(|error| State::Failed(format!("{error:#}")));
+                let cancelled = result
+                    .as_ref()
+                    .is_err_and(|error| error.is::<crate::transport::AuthorizationCancelled>());
+                if action == Action::Install && !cancelled {
+                    studio.real.invalidate_usb_snapshot();
+                }
+                studio.firmware = result.unwrap_or_else(|error| match action {
+                    _ if cancelled => {
+                        State::Failed("Authorization cancelled. No firmware was installed.".into())
+                    }
+                    Action::Install => State::Unverified(format!("{error:#}")),
+                    Action::Check => State::Failed(format!("{error:#}")),
+                });
                 cx.notify();
             });
         })

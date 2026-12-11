@@ -23,7 +23,7 @@ A native macOS profile editor and input tester for the **Xbox Elite Wireless Con
 | **Remap buttons and paddles** | Edit the Standard layout in slot 3. Assign supported gamepad outputs, disable inputs, or map all four paddles to F1–F12 when a compatible keyboard layout already exists in a saved profile. |
 | **Preview and verify** | Review changes before writing. Elite Studio backs up the original profiles locally and reads all three slots back to verify the result. |
 | **Test input** | See live buttons and axes, check individual paddle presses over USB, and inspect F-key reports from the controller over Bluetooth. |
-| **Update controller firmware** | Compare versions over USB and install firmware from Microsoft's Xbox Accessories catalog. Experimental on Elite Series 2. |
+| **Check controller firmware** | Compare installed component versions with Microsoft's Xbox Accessories catalog. Installation is disabled in standard builds. |
 
 ## Build and run
 
@@ -37,14 +37,24 @@ open "dist/Elite Studio.app"
 ```
 
 1. Connect the controller with a USB-C data cable and select **Read from USB**.
-2. Select slot 3, edit the Standard layout, and choose **Review Changes…** before confirming.
-3. Open **? → Input diagnostics** to test your inputs. For raw paddle presses over USB, select **Start USB test**.
+2. Select slot 3, edit the Standard layout, and choose **Review Slot 3…** before confirming.
+3. Open **Diagnostics** (⌘D) to test your inputs. For raw paddle presses over USB, select **Start USB test**.
 
 macOS asks for administrator authorization when Elite Studio accesses the controller directly over USB. Bluetooth F-key diagnostics use the system’s Input Monitoring permission.
 
-Elite Studio checks GitHub Releases at startup. When a newer stable build is available, **Download** opens its macOS installer in your browser. Releases with only a ZIP use the archive.
+Elite Studio checks GitHub Releases at startup. Choose **Elite Studio → Check for App Updates…** to check again. When a newer stable build is available, **Get app** opens its macOS installer in your browser. Releases with only a ZIP use the archive.
 
-To update the controller, connect one Elite Series 2 with a USB-C data cable and open **Firmware… → Check for Firmware**. Elite Studio shows each component's installed and available versions, marks Microsoft beta packages, and asks you to confirm before writing. Keep the USB cable connected until the controller restarts and Elite Studio verifies the versions.
+Select **Controller → Controller Firmware… → Check for Firmware** with one Elite Series 2 connected over USB. Microsoft beta packages are labelled separately. Use Xbox Accessories for installation.
+
+Use **⌘1**, **⌘2** and **⌘3** to view a slot from any angle. **⌘I** opens a native summary with saved and draft assignments. **⌘R** reads profiles and **⇧⌘R** reviews Slot 3.
+
+### Interrupted writes
+
+After a failed read, read the controller again before saving. Compatible button edits survive a change of paddle mode on the same controller. Check both modes for retained drafts. Use Page Up, Page Down, Home and End to scroll a long review or the diagnostics panel.
+
+Only one instance can save at a time in the same Backups directory. If another window is saving, wait for it to finish and choose **Read from USB** again. **Show Backups** reveals the directory if a recovery file cannot be loaded.
+
+The app records the original profiles, intended changes and expected readback under `~/Library/Application Support/Elite Studio/Backups`. After interruption, connect the same controller and choose **Read from USB**. The app checks all 12 pages. A partial or unexpected result keeps editing locked. **Details… → Show backup** reveals the original file. **Archive…** retains the unverified record and requires another read. It never restores or retries a write.
 
 ## Development
 
@@ -53,7 +63,7 @@ MACOSX_DEPLOYMENT_TARGET=27.0 cargo test --locked --workspace
 python3 scripts/check-app.py
 ```
 
-Run the bundle check after building the app. It verifies the signature, the bundled USB helper, and offline profile previews.
+Run the bundle check after building the app. It verifies the signature, the bundled USB helper, and offline profile previews in both executables.
 
 | Directory | Contents |
 | --- | --- |

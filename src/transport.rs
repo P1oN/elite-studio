@@ -13,7 +13,7 @@ use std::{
     process::{Child, Command, Output, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
+        mpsc::{SyncSender, TrySendError},
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     diagnostics::{event, timed},
+    recovery::{self, Attempt},
     usb_paddles::wire::Message,
 };
 
@@ -84,15 +85,27 @@ pub(crate) struct WriteOutcome {
 #[derive(Debug)]
 pub(crate) enum WriteError {
     BeforeWrite(anyhow::Error),
-    RefreshRequired(anyhow::Error),
+    RecoveryBlocked(anyhow::Error),
+    RefreshRequired(anyhow::Error, Box<Attempt>),
 }
 
 #[derive(Debug)]
-struct AuthorizationCancelled;
+pub(crate) struct PreflightRejected(String);
+
+impl fmt::Display for PreflightRejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PreflightRejected {}
+
+#[derive(Debug)]
+pub(crate) struct AuthorizationCancelled;
 
 impl fmt::Display for AuthorizationCancelled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Авторизация macOS отменена.")
+        f.write_str("Authorization cancelled. No changes were made.")
     }
 }
 
@@ -130,29 +143,54 @@ pub(crate) fn commit_edit(
         serde_json::to_string(&bound).map_err(|error| WriteError::BeforeWrite(error.into()))?;
     if json.len() > MAX_REQUEST_BYTES {
         return Err(WriteError::BeforeWrite(anyhow::anyhow!(
-            "Запрос профиля превышает допустимый размер."
+            "Profile request exceeds the size limit."
         )));
     }
-    let backup = timed("gui.backup", bound.request.snapshot.len(), || {
-        save_backup(&bound.request.snapshot)
-    })
+    let directory = backup_directory().map_err(WriteError::BeforeWrite)?;
+    let _guard = recovery::begin_write(&directory).map_err(WriteError::RecoveryBlocked)?;
+    let backup = timed(
+        "gui.backup",
+        bound.request.snapshot.len(),
+        || -> Result<_> {
+            let mut attempt = Attempt::new(bound.clone())?;
+            let path = save_backup_in(&bound.request.snapshot, directory)?;
+            attempt.persist(&path)?;
+            Ok((path, attempt))
+        },
+    )
     .map_err(WriteError::BeforeWrite)?;
-    // The helper compares this saved snapshot and the USB identity on the handle
-    // it will write to. A mismatch stops the operation before its first WRITE.
-    let profiles = authorized(&helper, digest, "apply", Some(&json))
-        .and_then(LoadedProfiles::from_device)
-        .map_err(|error| {
-            let cancelled = error.is::<AuthorizationCancelled>();
-            let error = error.context(format!(
-                "Запись не подтверждена. Копия исходного снимка: {}",
-                backup.display()
-            ));
-            if cancelled {
-                WriteError::BeforeWrite(error)
-            } else {
-                WriteError::RefreshRequired(error)
+    let (backup, attempt) = backup;
+    let result =
+        authorized(&helper, digest, "apply", Some(&json)).and_then(LoadedProfiles::from_device);
+    let profiles = match result {
+        Ok(profiles) => {
+            if !attempt.verifies_apply(&profiles.device_id, &profiles.read.snapshot) {
+                return Err(WriteError::RefreshRequired(
+                    anyhow::anyhow!(
+                        "Helper response differs from the expected snapshot or device."
+                    ),
+                    Box::new(attempt),
+                ));
             }
-        })?;
+            if let Err(error) = attempt.finish(recovery::Outcome::Verified) {
+                return Err(WriteError::RefreshRequired(
+                    error.context("Verified, but could not close the recovery record"),
+                    Box::new(attempt),
+                ));
+            }
+            profiles
+        }
+        Err(error) if error.is::<AuthorizationCancelled>() || error.is::<PreflightRejected>() => {
+            if let Err(error) = attempt.finish(recovery::Outcome::Cancelled) {
+                return Err(WriteError::RefreshRequired(
+                    error.context("No pages written. Could not close the recovery record"),
+                    Box::new(attempt),
+                ));
+            }
+            return Err(WriteError::BeforeWrite(error));
+        }
+        Err(error) => return Err(WriteError::RefreshRequired(error, Box::new(attempt))),
+    };
     Ok(WriteOutcome { profiles, backup })
 }
 
@@ -225,7 +263,7 @@ fn spawn_authorized(
     Ok(child)
 }
 
-pub(crate) fn monitor_usb(stop: &AtomicBool, reports: Sender<Message>) -> Result<()> {
+pub(crate) fn monitor_usb(stop: &AtomicBool, reports: SyncSender<Message>) -> Result<()> {
     let (helper, digest) = verified_helper()?;
     let directory = tempfile::Builder::new()
         .prefix("elite-usb-")
@@ -257,7 +295,7 @@ fn relay_reports(
     listener: UnixListener,
     child: &mut Child,
     stop: &AtomicBool,
-    reports: &Sender<Message>,
+    reports: &SyncSender<Message>,
 ) -> Result<()> {
     let mut peer = None;
     let mut bytes = Message::default();
@@ -286,8 +324,12 @@ fn relay_reports(
                 Ok(count) => {
                     filled += count;
                     if filled == bytes.len() {
-                        if reports.send(bytes).is_err() {
-                            return Ok(());
+                        match reports.try_send(bytes) {
+                            Ok(()) => (),
+                            Err(TrySendError::Disconnected(_)) => return Ok(()),
+                            Err(TrySendError::Full(_)) => {
+                                bail!("USB input queue full. Test stopped. Counts are incomplete.")
+                            }
                         }
                         filled = 0;
                     }
@@ -309,6 +351,23 @@ fn privileged_peer(stream: &UnixStream) -> bool {
     let mut gid = 0;
     let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
     result == 0 && uid == 0
+}
+
+/// Exercise the packaged application's helper pin and editor planner without
+/// initializing AppKit, network access or a controller.
+pub(crate) fn offline_preview() -> Result<()> {
+    verified_helper()?;
+    let mut bytes = Vec::new();
+    io::stdin()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_REQUEST_BYTES,
+        "Profile request too large"
+    );
+    let request = serde_json::from_slice(&bytes)?;
+    serde_json::to_writer(io::stdout(), &elite_profiles::plan(&request)?.preview)?;
+    Ok(())
 }
 
 fn verified_helper() -> Result<(PathBuf, &'static str)> {
@@ -352,6 +411,12 @@ fn authorized_output(output: &Output) -> Result<()> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let detail = stderr.trim();
+        if let Some(message) = detail
+            .strip_suffix("(78)")
+            .and_then(|text| text.split_once("ELITE_BEFORE_WRITE: ").map(|(_, why)| why))
+        {
+            return Err(PreflightRejected(message.trim().to_owned()).into());
+        }
         if detail.ends_with("(-128)") {
             return Err(AuthorizationCancelled.into());
         }
@@ -366,12 +431,10 @@ fn authorized_output(output: &Output) -> Result<()> {
     Ok(())
 }
 
-fn save_backup(snapshot: &Snapshot) -> Result<PathBuf> {
-    let home = std::env::home_dir().context("Не удалось найти домашнюю папку")?;
-    save_backup_in(
-        snapshot,
-        home.join("Library/Application Support/Elite Studio/Backups"),
-    )
+pub(crate) fn backup_directory() -> Result<PathBuf> {
+    Ok(std::env::home_dir()
+        .context("Home directory unavailable")?
+        .join("Library/Application Support/Elite Studio/Backups"))
 }
 
 fn save_backup_in(snapshot: &Snapshot, directory: PathBuf) -> Result<PathBuf> {
@@ -427,6 +490,11 @@ mod tests {
         };
         let cancel = response(failed(b"execution error: User canceled. (-128)\n")).unwrap_err();
         assert!(cancel.is::<AuthorizationCancelled>());
+        let preflight =
+            response(failed(b"execution error: ELITE_BEFORE_WRITE: stale (78)\n")).unwrap_err();
+        assert!(preflight.is::<PreflightRejected>());
+        let unrelated = response(failed(b"execution error: unrelated (78)\n")).unwrap_err();
+        assert!(!unrelated.is::<PreflightRejected>());
         let other = response(failed(b"execution error: USB disconnected (1)\n")).unwrap_err();
         assert!(!other.is::<AuthorizationCancelled>());
     }

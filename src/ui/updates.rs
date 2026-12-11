@@ -10,12 +10,20 @@ impl Studio {
     pub(super) fn check_for_updates(window: &Window, cx: &Context<Self>) {
         let work = cx.background_spawn(async { updates::check() });
         cx.spawn_in(window, async move |entity, cx| {
-            if let Ok(Some(update)) = work.await {
-                let _ = entity.update_in(cx, |studio, window, _| {
-                    studio.available_update = Some(update);
-                    window.refresh();
+            let result = work.await;
+            let _ = entity.update_in(cx, |studio, window, cx| {
+                studio.update_status = Some(match result {
+                    Ok(Some(update)) => {
+                        let message = format!("Version {} is available. Close this window and choose Get app in the banner.", update.version);
+                        studio.available_update = Some(update);
+                        message
+                    }
+                    Ok(None) => "No newer stable download is available.".into(),
+                    Err(error) => format!("Could not check for app updates. {error}"),
                 });
-            }
+                cx.notify();
+                window.refresh();
+            });
         })
         .detach();
     }
@@ -41,11 +49,11 @@ impl Studio {
                         .child(format!("Elite Studio {} is available", update.version)),
                 )
                 .child(
-                    button("download-update", "Download", ButtonStyle::Primary, true)
+                    button("download-update", "Get app", ButtonStyle::Primary, true)
                         .on_click(move |_, _, cx| cx.open_url(&download_url)),
                 )
                 .child(
-                    button("dismiss-update", "Later", ButtonStyle::Quiet, true).on_click(
+                    button("dismiss-update", "Dismiss", ButtonStyle::Quiet, true).on_click(
                         cx.listener(|studio, _, window, _| {
                             studio.available_update = None;
                             studio.focus.focus(window);

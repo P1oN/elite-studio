@@ -84,6 +84,15 @@ pub(crate) struct Tester {
 }
 
 impl Tester {
+    pub(crate) fn begin_usb_test(&mut self) {
+        if matches!(
+            self.indicator.last.map(|v| v.button),
+            Some(ControllerButton::UsbButton(_) | ControllerButton::UsbPaddle(_))
+        ) {
+            self.indicator = PressIndicator::default();
+        }
+    }
+
     pub(crate) fn record_usb_press(&mut self, press: ControllerPress) {
         self.indicator.last = Some(press);
         self.indicator.highlight_until = Some(Instant::now() + Duration::from_millis(350));
@@ -139,7 +148,14 @@ impl Tester {
             hid,
             Instant::now(),
         );
-        let changed = indicator_changed || gamepad != self.gamepad_state || hid != self.hid_state;
+        // Compare at the precision shown by Diagnostics while keeping raw samples.
+        let axes_changed = crate::input::displayed_axes(gamepad.axes)
+            != crate::input::displayed_axes(self.gamepad_state.axes);
+        self.gamepad_state.axes = gamepad.axes;
+        let changed = indicator_changed
+            || axes_changed
+            || gamepad != self.gamepad_state
+            || hid != self.hid_state;
         self.gamepad_state = gamepad;
         self.hid_state = hid;
         PollChanges {

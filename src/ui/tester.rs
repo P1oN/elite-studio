@@ -24,6 +24,7 @@ impl Studio {
             return;
         }
         self.followed_profile = None;
+        self.tester.begin_usb_test();
         let job = self.usb_paddles.start();
         let work = cx.background_spawn(async move { job() });
         cx.spawn(async move |entity, cx| {
@@ -40,6 +41,9 @@ impl Studio {
 
     pub(super) fn poll_usb_paddles(&mut self) -> bool {
         let (changed, last) = self.usb_paddles.poll();
+        if changed && let Some(slot) = self.usb_paddles.profile_slot {
+            self.real.note_usb_slot(slot);
+        }
         if let Some(press) = last {
             self.tester.record_usb_press(press);
         }
@@ -162,8 +166,17 @@ impl Studio {
             ControllerButton::UsbButton(name) => format!("{name} pressed · Raw USB"),
         });
         let editor = self.editor();
-        let mappings: Vec<_> = editor.saved_paddles().collect();
+        let slot = self
+            .live_profile()
+            .filter(|_| !editor.is_demo())
+            .map_or(editor.slot(), |(_, slot)| slot);
+        let mut mappings: Vec<_> = editor.saved_paddles_for(slot).collect();
+        if compact {
+            // Match the two rows on the rear view.
+            mappings.sort_by_key(|(item, _)| super::profile::rear_order(&item.input));
+        }
         let mut pane = section()
+            .when(compact, |ui| ui.pb_2().mb_2())
             .child(
                 row()
                     .justify_between()
@@ -187,6 +200,9 @@ impl Studio {
                         source_count("GameController", input.press_count)
                     }),
             )
+            .when_some(input.gamepad_name.as_ref(), |ui, name| {
+                ui.child(caption(format!("GameController · {name}")))
+            })
             .when_some(report, |ui, report| {
                 ui.child(
                     div()
@@ -221,25 +237,24 @@ impl Studio {
                     || self.usb_paddles.error.is_some(),
                 |ui| ui.child(self.usb_paddle_panel(cx)),
             )
-            .when_some(hid.keys.last, |ui, key| {
-                let key_value = format!("key:{key}");
-                let matching = mappings
-                    .iter()
-                    .filter(|(item, _)| !editor.is_demo() && item.current.value == key_value)
-                    .map(|(item, _)| item.input.as_str())
-                    .collect::<Vec<_>>();
-                ui.child(caption(if matching.is_empty() {
-                    format!(
-                        "HID reports F{key} · {} events for this key",
-                        hid.keys.count(key)
-                    )
-                } else {
-                    format!(
-                        "F{key} · {} events · Saved mapping: {}",
-                        hid.keys.count(key),
-                        matching.join(", ")
-                    )
-                }))
+            .when(hid_count > 0, |ui| {
+                ui.child(
+                    row()
+                        .gap_2()
+                        .flex_wrap()
+                        .children((1..=12).filter_map(|key| {
+                            let count = hid.keys.count(key);
+                            (count > 0).then(|| {
+                                caption(format!("F{key} × {count}"))
+                                    .when(hid.keys.last == Some(key), |ui| {
+                                        ui.text_color(rgb(ACCENT_TEXT))
+                                    })
+                            })
+                        })),
+                )
+                .child(caption(
+                    "Bluetooth key events do not identify a physical paddle.",
+                ))
             });
 
         let message = match hid.status {
@@ -341,32 +356,59 @@ impl Studio {
                                 .child(*name)
                         })),
                 )
-                .child(row().gap_x(px(16.)).gap_y(px(8.)).flex_wrap().children(
-                    AXIS_NAMES.into_iter().zip(axes).map(|(label, value)| {
-                        column()
-                            .min_w(px(92.))
-                            .gap_1()
-                            .child(
-                                row()
-                                    .justify_between()
-                                    .child(caption(label))
-                                    .child(caption(format!("{value:.2}"))),
-                            )
-                            .child(
-                                div().h(px(3.)).rounded_full().bg(rgb(0x515b65)).child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(value.abs().clamp(0., 1.)))
-                                        .bg(rgb(ACCENT))
-                                        .rounded_full(),
-                                ),
-                            )
-                    }),
-                ));
+                .child(
+                    row().gap_x(px(16.)).gap_y(px(8.)).flex_wrap().children(
+                        AXIS_NAMES.into_iter().zip(axes).enumerate().map(
+                            |(index, (label, value))| {
+                                let (left, width) = axis_bar(index, value);
+                                column()
+                                    .min_w(px(92.))
+                                    .gap_1()
+                                    .child(
+                                        row()
+                                            .justify_between()
+                                            .child(caption(label))
+                                            .child(caption(format!("{value:.2}"))),
+                                    )
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .h(px(4.))
+                                            .rounded_full()
+                                            .bg(rgb(0x515b65))
+                                            .when(index < 4, |ui| {
+                                                ui.child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(relative(0.5))
+                                                        .w(px(1.))
+                                                        .h_full()
+                                                        .bg(rgb(STATUS_TEXT)),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .absolute()
+                                                    .left(relative(left))
+                                                    .w(relative(width))
+                                                    .bg(rgb(ACCENT))
+                                                    .rounded_full(),
+                                            ),
+                                    )
+                            },
+                        ),
+                    ),
+                );
         }
         if editor.snapshot().is_none() {
             return pane.child(caption(
                 "Read the controller profiles over USB to see saved paddle mappings.",
+            ));
+        }
+        if slot == 0 {
+            return pane.child(caption(
+                "Default profile active · No saved slot selected on the controller.",
             ));
         }
         let columns = if compact { 2 } else { 4 };
@@ -375,16 +417,13 @@ impl Studio {
                 .mt_2()
                 .gap_2()
                 .child(caption(format!(
-                    "Saved in Slot {} · {}{}",
-                    editor.slot(),
-                    layer_name(editor.layout()),
+                    "{} · Slot {slot} · {}",
                     if editor.is_demo() {
-                        " · Demo"
-                    } else if editor.needs_read() {
-                        " · Last USB read"
+                        "Demo"
                     } else {
-                        ""
-                    }
+                        "Last USB read"
+                    },
+                    layer_name(editor.layout())
                 )))
                 .child(
                     column()
@@ -398,27 +437,16 @@ impl Studio {
                                 .when(line > 0, |ui| ui.border_t_1().border_color(rgb(LINE)))
                                 .children(items.iter().enumerate().map(|(col, (item, pending))| {
                                     let item = *item;
-                                    let key = item.current.value.strip_prefix("key:")
-                                        .and_then(|value| value.parse::<u8>().ok())
-                                        .filter(|key| !editor.is_demo() && (1..=12).contains(key));
-                                    let key_matches = key.is_some() && key == hid.keys.last;
-                                    let events = key.map_or(0, |key| hid.keys.count(key));
                                     row()
                                         .gap_2()
                                         .flex_1()
-                                        .min_h(px(44.))
+                                        .min_h(px(if compact { 36. } else { 44. }))
                                         .flex_wrap()
                                         .px(px(if compact { 10. } else { 16. }))
                                         .py_2()
                                         .when(col > 0, |ui| ui.border_l_1().border_color(rgb(LINE)))
                                         .child(caption(item.input.clone()))
-                                        .child(
-                                            title(output_label(&item.current), 14.)
-                                                .when(key_matches, |ui| ui.text_color(rgb(ACCENT_TEXT))),
-                                        )
-                                        .when(events > 0, |ui| {
-                                            ui.child(caption(format!("{events} ×")))
-                                        })
+                                        .child(title(output_label(&item.current), 14.))
                                         .when_some(*pending, |ui, output| {
                                             ui.child(
                                                 caption(format!(
@@ -431,12 +459,14 @@ impl Studio {
                                 }))
                         })),
                 )
-                .when(!editor.is_demo(), |ui| ui.child(caption(
-                    editor.snapshot().and_then(|read| read.active_slot).map_or_else(
-                        || "Use the controller’s Profile button to select its active slot.".into(),
-                        |slot| format!("Slot {slot} was active at the last USB read. Use the controller’s Profile button to switch slots."),
-                    ),
-                ))),
+                .when(editor.needs_read(), |ui| {
+                    ui.child(
+                        caption(
+                            "This snapshot may belong to another controller. Read again over USB.",
+                        )
+                        .text_color(rgb(super::WARNING)),
+                    )
+                }),
         )
     }
 
@@ -505,6 +535,12 @@ impl Studio {
                     )
                 },
             ))
+            .when(!input.initial_holds().is_empty(), |ui| {
+                ui.child(caption(format!(
+                    "Down on first report · {}. Release and press again to count.",
+                    input.initial_holds().join(", ")
+                )))
+            })
             .when_some(input.error.as_ref(), |ui, error| {
                 ui.child(caption(error.clone()).text_color(rgb(super::ERROR)))
             })
@@ -533,8 +569,8 @@ impl Studio {
     fn keyboard(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let keys = self.tester.keys();
         let columns = if compact { 6 } else { 12 };
-        section()
-            .pt_4()
+        column()
+            .gap_2()
             .child(
                 row()
                     .justify_between()
@@ -564,7 +600,7 @@ impl Studio {
                         row()
                             .flex_1()
                             .min_w(px(0.))
-                            .min_h(px(37.))
+                            .min_h(px(if compact { 32. } else { 37. }))
                             .px(px(if compact { 5. } else { 8. }))
                             .gap_1()
                             .justify_between()
@@ -606,4 +642,20 @@ fn source_count(source: &str, count: u64) -> Div {
         .gap_1()
         .child(caption(source.to_owned()))
         .child(format!("{count} events"))
+}
+
+fn axis_bar(index: usize, value: f32) -> (f32, f32) {
+    if index >= 4 {
+        return (0., value.clamp(0., 1.));
+    }
+    let delta = value.clamp(-1., 1.) * 0.5;
+    (0.5 + delta.min(0.), delta.abs())
+}
+
+#[test]
+fn sticks_have_a_center_and_triggers_start_at_zero() {
+    assert_eq!(axis_bar(0, -1.), (0., 0.5));
+    assert_eq!(axis_bar(1, 0.), (0.5, 0.));
+    assert_eq!(axis_bar(2, 0.5), (0.5, 0.25));
+    assert_eq!(axis_bar(5, 1.), (0., 1.));
 }

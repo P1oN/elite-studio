@@ -1,0 +1,31 @@
+name: Profile and interface checks
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      ELITE_STUDIO_SIGN_IDENTITY: '-'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Select macOS target
+        run: |
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          target=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' packaging/Info.plist)
+          echo "MACOSX_DEPLOYMENT_TARGET=$target" >> "$GITHUB_ENV"
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --all-features --bins
+      - run: ./scripts/build-app.sh
+      - run: python3 scripts/check-app.py

@@ -47,7 +47,7 @@ fn run<D: ProfileDevice>(
             output(writer, &plan(&request)?.preview)
         }
         [command, payload] if command == "apply" => {
-            let request = decode(payload)?;
+            let request = decode(payload).map_err(profile_io::BeforeWrite)?;
             output(
                 writer,
                 &profile_io::apply(&request, || open(Startup::Listen))?,
@@ -69,11 +69,18 @@ fn main() {
         [command, socket] if command == "usb-input" => usb_input::run(socket),
         [command, payload] if command == "firmware" => {
             let request = decode(payload)?;
-            output(io::BufWriter::new(io::stdout().lock()), &firmware::run(request)?)
+            output(
+                io::BufWriter::new(io::stdout().lock()),
+                &firmware::run(request)?,
+            )
         }
         _ => run(&args, io::BufWriter::new(io::stdout().lock()), Usb::open),
     });
     if let Err(error) = result {
+        if error.is::<profile_io::BeforeWrite>() {
+            eprintln!("ELITE_BEFORE_WRITE: {error:#}");
+            std::process::exit(78);
+        }
         eprintln!("{error:#}");
         std::process::exit(1);
     }

@@ -330,12 +330,6 @@ impl ReportContext {
                 }
             }
             self.paddle_flash.set(flashes);
-            event(
-                "input.bluetooth_paddles",
-                "press_mask",
-                Duration::ZERO,
-                usize::from(pressed),
-            );
         }
     }
 

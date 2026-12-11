@@ -152,6 +152,7 @@ pub struct Plan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlannedComponent {
     pub id: u32,
+    partition_size: Option<u32>,
     /// Version on the device now.
     pub device: Version,
     /// Version in the package.
@@ -163,6 +164,7 @@ pub struct Updater<'a, L: Link> {
     options: Options,
     sequence: Sequence,
     pending: VecDeque<Packet>,
+    received: VecDeque<Packet>,
     events: &'a mut dyn FnMut(&Event),
 }
 
@@ -173,6 +175,7 @@ impl<'a, L: Link> Updater<'a, L> {
             options,
             sequence: Sequence::default(),
             pending: VecDeque::new(),
+            received: VecDeque::new(),
             events,
         }
     }
@@ -184,16 +187,28 @@ impl<'a, L: Link> Updater<'a, L> {
     /// Next device packet before `deadline`. ACKs packets that request one.
     fn recv_packet(&mut self, deadline: Instant) -> Result<Option<Packet>, String> {
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-            let Some(bytes) = self.link.recv(remaining)? else {
-                return Ok(None);
-            };
-            let Some(packet) = Packet::parse(&bytes) else {
+            if self.received.is_empty() {
+                let Some(bytes) = self.link.recv(remaining)? else {
+                    return Ok(None);
+                };
+                let mut data = bytes.as_slice();
+                while data.iter().any(|byte| *byte != 0) {
+                    let Some((packet, tail)) = Packet::split(data) else {
+                        break;
+                    };
+                    // A transfer can end with input that needs an ACK even
+                    // when an earlier packet completes this request.
+                    if packet.wants_ack() {
+                        self.link
+                            .send(&frame::ack(&packet, packet.payload.len() as u32, 0))?;
+                    }
+                    self.received.push_back(packet);
+                    data = tail;
+                }
+            }
+            let Some(packet) = self.received.pop_front() else {
                 continue;
             };
-            if packet.wants_ack() {
-                let received = packet.payload.len() as u32;
-                self.link.send(&frame::ack(&packet, received, 0))?;
-            }
             return Ok(Some(packet));
         }
         Ok(None)
@@ -202,10 +217,15 @@ impl<'a, L: Link> Updater<'a, L> {
     fn wait_ack(&mut self, deadline: Instant, sequence: u8) -> Result<Option<Ack>, String> {
         while let Some(packet) = self.recv_packet(deadline)? {
             match Ack::parse(&packet) {
-                Some(ack) if ack.command == frame::CMD_FIRMWARE && packet.sequence == sequence => {
+                Some(ack)
+                    if ack.command == frame::CMD_FIRMWARE
+                        && packet.sequence == sequence
+                        && packet.flags == frame::FLAG_SYSTEM
+                        && packet.payload[2] == frame::FLAG_SYSTEM =>
+                {
                     return Ok(Some(ack));
                 }
-                None if packet.command == frame::CMD_FIRMWARE && self.pending.len() < 32 => {
+                None if packet.is_firmware_response() && self.pending.len() < 32 => {
                     self.pending.push_back(packet);
                 }
                 _ => {}
@@ -214,7 +234,14 @@ impl<'a, L: Link> Updater<'a, L> {
         Ok(None)
     }
 
+    // Retain early replies during fragment handshakes, never across commands.
+    fn begin_command(&mut self) {
+        self.pending.clear();
+        self.received.clear();
+    }
+
     fn send_set_device_state(&mut self, state: u8) -> Result<(), String> {
+        self.begin_command();
         let sequence = self.sequence.take();
         self.link.send(&frame::packet(
             frame::CMD_SET_DEVICE_STATE,
@@ -302,10 +329,17 @@ impl<'a, L: Link> Updater<'a, L> {
         } else {
             self.options.response_timeout
         };
-        for attempt in 1..=self.options.attempts {
+        // A lost response cannot distinguish a lost command from a completed
+        // mutation. Only repeat read-only queries. Fragment ACKs are separate.
+        let attempts = match op {
+            ufu::GET_INFO | ufu::GET_VERSION | ufu::GET_BLOCK_HASH => self.options.attempts,
+            _ => 1,
+        };
+        for attempt in 1..=attempts {
             if attempt > 1 {
                 self.emit(Event::Retry { op, attempt });
             }
+            self.begin_command();
             self.send_message(payload)?;
             let deadline = Instant::now() + timeout;
             loop {
@@ -315,8 +349,7 @@ impl<'a, L: Link> Updater<'a, L> {
                 };
                 let Some(packet) = packet else { break };
                 let response = &packet.payload;
-                if packet.command == frame::CMD_FIRMWARE
-                    && !packet.is_fragment()
+                if packet.is_firmware_response()
                     && response.len() >= min_len
                     && response[0] == op
                     && (op != ufu::GET_VERSION || response[2..6] == payload[1..5])
@@ -335,7 +368,7 @@ impl<'a, L: Link> Updater<'a, L> {
         Err(format!(
             "no response to {} after {} attempts",
             ufu::op_name(op),
-            self.options.attempts
+            attempts
         ))
     }
 
@@ -433,6 +466,7 @@ impl<'a, L: Link> Updater<'a, L> {
             }
         }
         self.pending.clear();
+        self.received.clear();
         self.send_set_device_state(frame::STATE_START)
     }
 
@@ -455,7 +489,7 @@ impl<'a, L: Link> Updater<'a, L> {
                         component: component.id,
                         reason: "in use",
                     });
-                    return Ok(0);
+                    return Err(format!("component {} is in use", component.id));
                 }
                 Status::MustReset if resets < 3 => {
                     resets += 1;
@@ -552,6 +586,7 @@ impl<'a, L: Link> Updater<'a, L> {
                 .iter()
                 .map(|component| PlannedComponent {
                     id: component.id,
+                    partition_size: device[&component.id].partition_size,
                     device: device[&component.id].version,
                     package: component.version,
                 })
@@ -559,18 +594,62 @@ impl<'a, L: Link> Updater<'a, L> {
         })
     }
 
+    pub(crate) fn report_verified(&mut self) {
+        self.emit(Event::Verified);
+    }
+
     /// Update the device to `package`. Returns `false` if every component was
     /// already up to date; nothing is written and the device is not reset.
     /// Otherwise ends with the final reset, after which the device reboots
     /// into the new firmware.
+    #[cfg(test)]
     pub fn run(&mut self, package: &Package) -> Result<bool, String> {
         let plan = self.plan(package)?;
+        self.run_planned(package, plan)
+    }
+
+    pub(crate) fn run_planned(&mut self, package: &Package, plan: Plan) -> Result<bool, String> {
+        // UFU reports component versions only. No aggregate installed version
+        // is available for the package-wide minimum. Refuse to guess.
+        if package.minimum != Version::default() {
+            return Err("cannot verify the package minimum firmware version".into());
+        }
         let block = plan.info.block_size();
         let order: Vec<&Component> = plan
             .components
             .iter()
             .filter_map(|planned| package.components.iter().find(|c| c.id == planned.id))
             .collect();
+        if order.len() != plan.components.len()
+            || order.len()
+                != package
+                    .components
+                    .iter()
+                    .filter(|c| !c.is_critical())
+                    .count()
+        {
+            return Err("component list differs from the approved package".into());
+        }
+        for (component, approved) in order.iter().zip(&plan.components) {
+            if component.version != approved.package || approved.device < component.minimum {
+                return Err(format!(
+                    "component {} version is incompatible with the approved package",
+                    component.id
+                ));
+            }
+            if package.product_id == 0x0b00
+                && approved.device != approved.package
+                && approved.partition_size.is_none()
+            {
+                return Err(format!(
+                    "component {} partition size is unknown",
+                    component.id
+                ));
+            }
+            if self.get_version(component.id)?.version != approved.device {
+                return Err("firmware changed after confirmation".into());
+            }
+        }
         if plan
             .components
             .iter()
@@ -581,10 +660,16 @@ impl<'a, L: Link> Updater<'a, L> {
 
         let mut verified = false;
         let mut changed = false;
-        for _ in 0..self.options.iterations {
+        for pass in 0..self.options.iterations {
             verified = true;
-            for component in &order {
+            for (component, approved) in order.iter().zip(&plan.components) {
                 let version = self.get_version(component.id)?;
+                if pass == 0
+                    && version.version != approved.device
+                    && version.version != approved.package
+                {
+                    return Err("firmware changed after confirmation".into());
+                }
                 if version.version > component.version {
                     return Err(format!(
                         "component {} reported a newer firmware version",
@@ -617,7 +702,6 @@ impl<'a, L: Link> Updater<'a, L> {
         if !changed {
             return Ok(false);
         }
-        self.emit(Event::Verified);
 
         // Final reset: the device powers off and reboots into the new
         // firmware. It may drop off USB before the status arrives.
@@ -751,9 +835,11 @@ mod tests {
         Package {
             vendor_id: 0x045e,
             product_id: 0x0b12,
+            minimum: Version::default(),
             version,
             components: vec![
                 Component {
+                    minimum: Version::default(),
                     id: 2,
                     flags: 0,
                     target_address: 0x1000_5000,
@@ -761,6 +847,7 @@ mod tests {
                     data: data(3, 0x2100),
                 },
                 Component {
+                    minimum: Version::default(),
                     id: 4,
                     flags: 0,
                     target_address: 0x1002_7000,
@@ -768,6 +855,7 @@ mod tests {
                     data: data(5, 0x3000),
                 },
                 Component {
+                    minimum: Version::default(),
                     id: 3,
                     flags: 0,
                     target_address: 0x1002_7000,
@@ -911,5 +999,184 @@ mod tests {
                 .unwrap(),
             &c.data[..]
         );
+    }
+
+    #[test]
+    fn lost_mutation_response_never_reissues_the_request() {
+        #[derive(Default)]
+        struct Silent(usize);
+        impl Link for Silent {
+            fn send(&mut self, _: &[u8]) -> Result<(), String> {
+                self.0 += 1;
+                Ok(())
+            }
+            fn recv(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                Ok(None)
+            }
+        }
+        for op in [ufu::BEGIN_UPDATE, ufu::WRITE_BLOCK, ufu::COMPLETE_UPDATE] {
+            let mut link = Silent::default();
+            assert!(
+                Updater::new(&mut link, Options::default(), &mut |_| {})
+                    .request(&[op])
+                    .is_err()
+            );
+            assert_eq!(link.0, 1);
+        }
+    }
+
+    #[test]
+    fn delp_preflight_rejects_stale_approval_unknown_partition_and_minimums() {
+        let mut package = package();
+        package.product_id = 0x0b00;
+        let mut link = MockLink::new(Version([5, 17, 3202, 0]));
+        link.endpoint.device = link.endpoint.device.with_product_id(package.product_id);
+        let mut events = vec![];
+        let mut log = |event: &Event| events.push(event.clone());
+        let mut updater = Updater::new(&mut link, Options::default(), &mut log);
+        let plan = updater.plan(&package).unwrap();
+        let mut stale = plan.clone();
+        stale.components[0].device = Version::default();
+        assert!(updater.run_planned(&package, stale).is_err());
+        let mut unknown = plan.clone();
+        unknown.components[0].partition_size = None;
+        assert!(
+            updater
+                .run_planned(&package, unknown)
+                .unwrap_err()
+                .contains("partition")
+        );
+        package.components[0].minimum = Version([9, 0, 0, 0]);
+        assert!(updater.run_planned(&package, plan.clone()).is_err());
+        package.minimum = Version([4, 0, 0, 0]);
+        assert!(
+            updater
+                .run_planned(&package, plan)
+                .unwrap_err()
+                .contains("minimum")
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::Begin { .. } | Event::Reset | Event::Verified))
+        );
+    }
+
+    #[test]
+    fn review_busy_is_not_verified() {
+        struct Busy(MockLink);
+        impl Link for Busy {
+            fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
+                let p = Packet::parse(bytes).unwrap();
+                if p.command == frame::CMD_FIRMWARE && p.payload.first() == Some(&ufu::BEGIN_UPDATE)
+                {
+                    self.0.queue.push_back(frame::packet(
+                        frame::CMD_FIRMWARE,
+                        frame::FLAG_SYSTEM,
+                        1,
+                        &[ufu::BEGIN_UPDATE, Status::ComponentInUse as u8],
+                    ));
+                    Ok(())
+                } else {
+                    self.0.send(bytes)
+                }
+            }
+            fn recv(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
+                self.0.recv(timeout)
+            }
+        }
+        let mut link = Busy(MockLink::new(Version([5, 17, 3202, 0])));
+        let mut events = Vec::new();
+        let result = Updater::new(&mut link, Options::default(), &mut |e| {
+            events.push(e.clone())
+        })
+        .run(&package());
+        assert!(
+            !events.contains(&Event::Verified),
+            "result={result:?} events={events:?}"
+        );
+    }
+
+    #[test]
+    fn review_external_input_cannot_complete_a_firmware_request() {
+        struct Replay(VecDeque<Vec<u8>>);
+        impl Link for Replay {
+            fn send(&mut self, _: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+            fn recv(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                Ok(self.0.pop_front())
+            }
+        }
+        let mut input = [0u8; 17];
+        input[0] = ufu::BEGIN_UPDATE;
+        let mut link = Replay(
+            [
+                frame::packet(frame::CMD_FIRMWARE, 0, 6, &input),
+                frame::packet(
+                    frame::CMD_FIRMWARE,
+                    frame::FLAG_SYSTEM,
+                    7,
+                    &[ufu::BEGIN_UPDATE, Status::ComponentInUse as u8],
+                ),
+            ]
+            .into(),
+        );
+        let mut ignore = |_: &Event| {};
+        let mut updater = Updater::new(&mut link, Options::default(), &mut ignore);
+        let request = ufu::begin_update(2, 0, 4, Version([1, 0, 0, 0]));
+        assert_eq!(updater.request(&request).unwrap().0, Status::ComponentInUse);
+    }
+    #[test]
+    fn cycle2_ignore_fragment_ack_from_another_client() {
+        let mut link = MockLink::new(Version([1, 0, 0, 0]));
+        for (outer, inner, count) in [(0x21, 0x20, 44), (0x20, 0x21, 55), (0x20, 0x20, 33)] {
+            link.queue.push_back(frame::packet(
+                frame::CMD_ACK,
+                outer,
+                7,
+                &[0, frame::CMD_FIRMWARE, inner, count, 0, 0, 0, 0, 0],
+            ));
+        }
+        let mut sink = |_: &Event| {};
+        let mut updater = Updater::new(&mut link, Options::default(), &mut sink);
+        let ack = updater
+            .wait_ack(Instant::now() + Duration::from_secs(1), 7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ack.received, 33);
+    }
+
+    #[test]
+    fn cycle2_a_reply_in_a_previous_transfer_cannot_confirm_a_new_command() {
+        #[derive(Default)]
+        struct Replay(VecDeque<Vec<u8>>, usize);
+        impl Link for Replay {
+            fn send(&mut self, packet: &[u8]) -> Result<(), String> {
+                if packet[0] == frame::CMD_ACK {
+                    self.1 += 1;
+                }
+                Ok(())
+            }
+            fn recv(&mut self, _: Duration) -> Result<Option<Vec<u8>>, String> {
+                Ok(self.0.pop_front())
+            }
+        }
+        let response = |op| {
+            frame::packet(
+                frame::CMD_FIRMWARE,
+                frame::FLAG_SYSTEM | frame::FLAG_ACME,
+                2,
+                &[op, Status::Ok as u8],
+            )
+        };
+        let mut link = Replay::default();
+        link.0
+            .push_back([response(ufu::BEGIN_UPDATE), response(ufu::COMPLETE_UPDATE)].concat());
+        let mut sink = |_: &Event| {};
+        let mut updater = Updater::new(&mut link, Options::default(), &mut sink);
+        assert!(updater.request(&[ufu::BEGIN_UPDATE]).is_ok());
+        assert!(updater.request(&[ufu::COMPLETE_UPDATE]).is_err());
+        assert_eq!(link.1, 2);
     }
 }

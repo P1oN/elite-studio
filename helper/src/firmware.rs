@@ -13,25 +13,77 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     device::{InterruptIo, usb::Native},
-    firmware_wire::{Component, MAX_PACKAGE_SIZE, Request},
+    firmware_wire::{Component, MAX_PACKAGE_SIZE, PROGRESS_SOCKET, Progress, Request},
     gip::{
         frame,
         rdhm::{Package, Version},
-        updater::{Link, Options, Plan, Updater},
+        updater::{Event, Link, Options, Plan, Updater},
     },
 };
 
+fn progress(event: &Event) -> Option<Progress> {
+    Some(match *event {
+        Event::Info(_) => Progress::CheckingVersions,
+        Event::Begin {
+            component, size, ..
+        } => Progress::Component {
+            id: component,
+            done: 0,
+            total: size,
+        },
+        Event::Block {
+            component,
+            done,
+            total,
+            ..
+        } => Progress::Component {
+            id: component,
+            done,
+            total,
+        },
+        Event::Reset => Progress::Restarting,
+        Event::Reconnected => Progress::Reconnected,
+        Event::Retry { .. } => Progress::RetryingRead,
+        _ => return None,
+    })
+}
+
+fn publish(socket: &std::os::unix::net::UnixDatagram, update: Progress) {
+    if let Ok(message) = serde_json::to_vec(&update) {
+        let _ = socket.send(&message);
+    }
+}
+
 pub(crate) fn run(request: Request) -> Result<Vec<Component>> {
+    ensure!(
+        request.approved.is_none() || crate::firmware_wire::INSTALL_ENABLED,
+        "This build supports firmware comparison only"
+    );
     let package = read_package(&request)?;
     let mut usb = FirmwareUsb::open(request.serial)?;
     let options = Options::default();
-    let mut report = |_: &_| {};
+    // The package path was confined and checked by read_package above.
+    // A missed UI update must never block the controller.
+    let socket = request.approved.as_ref().and_then(|_| {
+        let socket = std::os::unix::net::UnixDatagram::unbound().ok()?;
+        socket.set_nonblocking(true).ok()?;
+        socket
+            .connect(Path::new(&request.path).with_file_name(PROGRESS_SOCKET))
+            .ok()?;
+        Some(socket)
+    });
+    let mut report = |event: &Event| {
+        if let (Some(socket), Some(update)) = (&socket, progress(event)) {
+            publish(socket, update);
+        }
+    };
     let mut updater = Updater::new(&mut usb, options.clone(), &mut report);
-    let mut plan = read_components(&mut updater, &package)?;
+    let checked = updater.plan(&package).map_err(|error| anyhow!(error))?;
+    let mut plan = components(&checked)?;
     if let Some(approved) = request.approved {
         confirm(&plan, &approved)?;
         let changed = updater
-            .run(&package)
+            .run_planned(&package, checked)
             .map_err(|error| anyhow!(error))
             .context(
                 "Firmware installation stopped. Reconnect the controller and check its version",
@@ -43,13 +95,27 @@ pub(crate) fn run(request: Request) -> Result<Vec<Component>> {
         usb.reconnect(options.reset_timeout)
             .map_err(|error| anyhow!(error))
             .context("The controller did not return after restart")?;
-        plan = read_components(&mut Updater::new(&mut usb, options, &mut report), &package)
-            .context("Could not verify the firmware after installation")?;
+        if let Some(socket) = &socket {
+            publish(socket, Progress::Verifying);
+        }
+        let mut verify_events = |_: &Event| {};
+        let mut verifier = Updater::new(&mut usb, options, &mut verify_events);
+        plan = components(
+            &verifier
+                .plan(&package)
+                .map_err(|error| anyhow!(error))
+                .context("Could not verify the firmware after installation")?,
+        )?;
         ensure!(
-            plan.iter()
-                .all(|component| component.installed == component.available),
+            plan.len() == approved.len()
+                && approved.iter().all(|expected| plan
+                    .iter()
+                    .any(|actual| actual.id == expected.id
+                        && actual.installed == expected.available
+                        && actual.available == expected.available)),
             "Firmware versions after restart differ from the approved package"
         );
+        verifier.report_verified();
     }
     usb.native()
         .release()
@@ -123,18 +189,14 @@ fn open_staged_package(path: &Path) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }
 
-fn read_components(
-    updater: &mut Updater<'_, impl Link>,
-    package: &Package,
-) -> Result<Vec<Component>> {
-    let plan = updater.plan(package).map_err(|error| anyhow!(error))?;
-    let Plan { components, .. } = plan;
+fn components(plan: &Plan) -> Result<Vec<Component>> {
+    let components = &plan.components;
     ensure!(
         !components.is_empty(),
         "The firmware has no updatable components"
     );
     Ok(components
-        .into_iter()
+        .iter()
         .map(|component| Component {
             id: component.id,
             installed: component.device.0,
@@ -232,6 +294,52 @@ impl Link for FirmwareUsb {
 mod tests {
     use super::*;
 
+    #[cfg(not(feature = "experimental-firmware-install"))]
+    #[test]
+    fn ordinary_build_refuses_install_before_opening_files_or_usb() {
+        let request = Request {
+            path: String::new(),
+            serial: String::new(),
+            sha256: String::new(),
+            version: [0; 4],
+            approved: Some(Vec::new()),
+        };
+        assert!(
+            run(request)
+                .unwrap_err()
+                .to_string()
+                .contains("comparison only")
+        );
+    }
+
+    #[test]
+    fn progress_cannot_claim_success_or_block_the_updater() {
+        let (sender, receiver) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        sender.set_nonblocking(true).unwrap();
+        receiver.set_nonblocking(true).unwrap();
+        let event = Event::Block {
+            component: 3,
+            address: 42,
+            done: 256,
+            total: 512,
+            written: true,
+        };
+        publish(&sender, progress(&event).unwrap());
+        let mut bytes = [0; 128];
+        let n = receiver.recv(&mut bytes).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Progress>(&bytes[..n]).unwrap(),
+            Progress::Component {
+                id: 3,
+                done: 256,
+                total: 512
+            }
+        );
+        assert!(progress(&Event::Verified).is_none());
+        drop(receiver);
+        publish(&sender, Progress::Verifying);
+    }
+
     #[test]
     fn approval_is_bound_to_the_comparison_and_never_downgrades() {
         let change = Component {
@@ -239,7 +347,7 @@ mod tests {
             installed: [5, 22, 1, 0],
             available: [5, 23, 6, 0],
         };
-        assert!(confirm(&[change.clone()], &[change.clone()]).is_ok());
+        assert!(confirm(std::slice::from_ref(&change), std::slice::from_ref(&change)).is_ok());
         let downgrade = Component {
             id: 4,
             installed: [5, 24, 1, 0],
@@ -251,7 +359,13 @@ mod tests {
             installed: change.available,
             ..change.clone()
         };
-        assert!(confirm(&[current.clone()], &[change]).is_err());
-        assert!(confirm(&[current.clone()], &[current]).is_err());
+        assert!(confirm(std::slice::from_ref(&current), &[change]).is_err());
+        assert!(
+            confirm(
+                std::slice::from_ref(&current),
+                std::slice::from_ref(&current)
+            )
+            .is_err()
+        );
     }
 }

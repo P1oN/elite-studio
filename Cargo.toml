@@ -8,6 +8,9 @@ version = "0.1.2"
 edition = "2024"
 publish = false
 
+[features]
+experimental-firmware-install = []
+
 [dependencies]
 elite-profiles = { path = "profiles" }
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
@@ -20,7 +23,8 @@ hex = "=0.4.3"
 sha2 = "=0.10.9"
 libc = "=0.2.191"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSWindow"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSWindow", "NSAlert", "NSButton", "NSControl", "NSView"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString"] }
 objc2-game-controller = "=0.3.2"
 objc2-core-foundation = "=0.3.2"
 objc2-io-kit = "=0.3.2"

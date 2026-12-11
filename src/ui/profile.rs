@@ -2,9 +2,10 @@ mod geometry;
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+use elite_profiles::SupportLevel;
 use gpui::{
     Animation, AnimationExt, Bounds, Context, Div, FontWeight, ObjectFit, PathBuilder, Pixels,
-    Point, SharedString, Size, Stateful, Window, canvas, div, point, prelude::*, px, rgb, rgba,
+    Point, Size, Stateful, Window, canvas, div, point, prelude::*, px, rgb, rgba,
 };
 
 use crate::{
@@ -166,6 +167,15 @@ const FRONT: [(Control, f32, f32); 12] = [
     (Control::Right, 378., 181.),
 ];
 
+const REAR_ROWS: [[Control; 2]; 2] = [[Control::P1, Control::P3], [Control::P2, Control::P4]];
+
+pub(super) fn rear_order(input: &str) -> Option<usize> {
+    REAR_ROWS
+        .iter()
+        .flatten()
+        .position(|control| control.id() == input)
+}
+
 const PADDLES: [Control; 4] = [Control::P1, Control::P2, Control::P3, Control::P4];
 
 #[derive(Clone, Copy)]
@@ -193,6 +203,17 @@ impl Shape {
                 }
                 inside
             }
+        }
+    }
+
+    fn label_anchor(self, input: Control) -> [f32; 2] {
+        // The lower paddle's bounding-box center is in the empty bend.
+        match input {
+            Control::P1 => [331., 178.],
+            Control::P2 => [331., 201.],
+            Control::P3 => [491., 178.],
+            Control::P4 => [491., 201.],
+            _ => self.center(),
         }
     }
 
@@ -309,8 +330,13 @@ impl Studio {
         size: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let drawing_height = (f32::from(size.height) - 237.).max(0.);
-        let list_controls = compact || drawing_height < 205.;
+        let reserve = if self.angle == Angle::Rear {
+            360.
+        } else {
+            299.
+        };
+        let drawing_height = (f32::from(size.height) - reserve).max(0.);
+        let list_controls = compact || drawing_height < 245. || size.width < px(765.);
         let stage_width = (f32::from(size.width) - 48.)
             .min(drawing_height * 2.33846)
             .min(890.);
@@ -325,13 +351,23 @@ impl Studio {
             .px(px(if compact { 16. } else { 24. }))
             .py_4()
             .child(self.canvas_toolbar(compact, cx))
+            .when(
+                self.editor().snapshot().is_none() && self.editor().write_unverified().is_none(),
+                |ui| {
+                    ui.child(
+                        caption(if self.editor().usb_present() {
+                            "Choose Read from USB to load all three slots. Edit Slot 3 · Standard."
+                        } else {
+                            "Connect one Elite Series 2 with a USB-C data cable to read profiles."
+                        })
+                        .text_color(rgb(super::TEXT)),
+                    )
+                },
+            )
             .child(if list_controls {
                 column()
                     .gap_2()
                     .items_center()
-                    .when(self.angle != Angle::Rear, |ui| {
-                        ui.child(self.slot_strips(cx))
-                    })
                     .child(self.compact_controls(cx).w_full())
                     .into_any_element()
             } else {
@@ -362,84 +398,78 @@ impl Studio {
         true
     }
 
-    fn slot_strips(&self, cx: &mut Context<Self>) -> Div {
+    fn slot_selector(&self, cx: &mut Context<Self>) -> Div {
         let editor = self.editor();
-        let live_slot = self.live_profile().map(|(_, slot)| slot);
-        let saved_slot = editor
+        let live = self
+            .live_profile()
+            .filter(|_| !editor.is_demo())
+            .map(|(_, slot)| slot);
+        let saved = editor
             .snapshot()
             .filter(|_| !editor.needs_read())
             .and_then(|read| read.active_slot);
-        let active_slot = live_slot.or(saved_slot);
-        column()
-            .items_center()
-            .w(px(32.))
-            .children((1..=3).map(|slot| {
+        row()
+            .gap_2()
+            .child(caption("Slot"))
+            .child(segments().children((1..=3).map(|slot| {
                 let viewing = editor.slot() == slot;
-                let active = active_slot == Some(slot);
                 let draft = slot == 3 && editor.has_draft();
-                let mut label = format!("Slot {slot}");
-                if viewing {
-                    label.push_str(" · Viewing");
-                }
-                if draft {
-                    label.push_str(" · Draft");
-                }
-                if active {
-                    label.push_str(if live_slot.is_some() {
-                        " · Active on controller"
-                    } else {
-                        " · Active at last read"
-                    });
-                } else if live_slot == Some(0) {
-                    label.push_str(" · Controller uses default profile");
-                }
-                let label: SharedString = label.into();
-                let (bar_width, bar_color) = slot_strip_style(slot, viewing, active_slot);
                 button(
-                    ("profile-strip", slot as usize),
-                    "",
-                    ButtonStyle::ProfileStrip,
+                    ("slot", slot as usize),
+                    slot.to_string(),
+                    if viewing {
+                        ButtonStyle::Selected
+                    } else {
+                        ButtonStyle::Quiet
+                    },
                     !editor.is_busy(),
                 )
-                .w(px(32.))
-                .h(px(10.))
-                .px_0()
                 .relative()
-                .child(
-                    div()
-                        .rounded_full()
-                        .w(px(bar_width))
-                        .h(px(3.))
-                        .bg(rgb(bar_color)),
-                )
-                .when(draft && active_slot != Some(0), |ui| {
+                .px_0()
+                .w(px(36.))
+                .h(px(26.))
+                .when(viewing, |ui| {
+                    ui.text_color(rgb(ACCENT_BRIGHT)).bg(rgb(ACCENT_SELECTION))
+                })
+                .when(draft, |ui| {
                     ui.child(
                         div()
                             .absolute()
-                            .right(px(2.))
+                            .right(px(4.))
                             .top(px(4.))
-                            .size(px(3.))
+                            .size(px(5.))
                             .rounded_full()
-                            .bg(rgb(ACCENT)),
+                            .bg(rgb(WARNING)),
                     )
                 })
-                .tooltip(move |_, cx| cx.new(|_| SlotHint(label.clone())).into())
                 .when(!editor.is_busy(), |ui| {
                     ui.on_click(cx.listener(move |studio, _, _, cx| {
-                        cx.stop_propagation();
                         if studio.select_viewing_slot(slot) {
                             cx.notify();
                         }
                     }))
                 })
-            }))
+            })))
+            .when_some(live.or(saved), |ui, slot| {
+                let source = if live.is_some() { "Active" } else { "Last USB" };
+                let value = if slot == 0 {
+                    "Default".into()
+                } else {
+                    slot.to_string()
+                };
+                ui.child(caption(format!("{source} · {value}")))
+            })
     }
 
     fn canvas_toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let editor = self.editor();
         let layer = editor.layout();
-        let status = if editor.needs_read() {
+        let status = if editor.write_unverified().is_some() {
+            Some(("Check interrupted write", WARNING))
+        } else if editor.needs_read() {
             Some(("Read required", WARNING))
+        } else if editor.is_bootstrap_draft() {
+            Some(("Experimental · Preview only", WARNING))
         } else if !editor.is_editable_layout()
             || editor
                 .assignments()
@@ -480,13 +510,11 @@ impl Studio {
                     },
                 )),
             )
+            .child(self.slot_selector(cx))
             .child(
                 row()
+                    .flex_wrap()
                     .gap_2()
-                    .when(
-                        self.live_profile().is_some_and(|(_, slot)| slot == 0),
-                        |ui| ui.child(caption("Controller uses default profile")),
-                    )
                     .child(caption("Layer"))
                     .child(if editor.is_busy() {
                         button("layer-busy", layer_name(layer), ButtonStyle::Normal, false)
@@ -517,8 +545,10 @@ impl Studio {
     fn live_axes(&self) -> [f32; 6] {
         if self.usb_paddles.ready {
             self.usb_paddles.gamepad.axes
-        } else {
+        } else if self.tester.gamepad().is_elite {
             self.tester.gamepad().axes
+        } else {
+            [0.; 6]
         }
     }
 
@@ -535,54 +565,33 @@ impl Studio {
                     .any(|button| button == name)
             }
         } else {
-            self.tester.gamepad().pressed.contains(&name)
+            (self.tester.gamepad().is_elite && self.tester.gamepad().pressed.contains(&name))
                 || (self
                     .live_profile()
                     .is_some_and(|(source, _)| source == super::ProfileSource::Bluetooth)
                     && paddle.is_some_and(|index| self.tester.hid().paddles & (1 << index) != 0))
         };
-        let axes = self.live_axes();
+        let [ls, rs, lt, rt] = crate::input::active_axes(self.live_axes());
         let moving = match input {
-            Control::Ls => axes[0].hypot(axes[1]) > 0.08,
-            Control::Rs => axes[2].hypot(axes[3]) > 0.08,
-            Control::Lt => axes[4] > 0.08,
-            Control::Rt => axes[5] > 0.08,
+            Control::Ls => ls,
+            Control::Rs => rs,
+            Control::Lt => lt,
+            Control::Rt => rt,
             _ => false,
         };
         let (press, recent) = self.tester.controller_press();
         let flash = recent
             && press.is_some_and(|event| match event.button {
-                ControllerButton::UsbPaddle(index) => crate::profile_editor::PADDLES[index] == name,
-                ControllerButton::Gamepad(button) | ControllerButton::UsbButton(button) => {
-                    button == name
+                ControllerButton::UsbPaddle(index) => {
+                    self.usb_paddles.ready && crate::profile_editor::PADDLES[index] == name
                 }
-                ControllerButton::BluetoothKey(key) => {
-                    paddle.is_some() && self.paddle_for_bluetooth_key(key) == paddle
+                ControllerButton::Gamepad(button) => {
+                    self.tester.gamepad().is_elite && !self.usb_paddles.ready && button == name
                 }
+                ControllerButton::UsbButton(button) => self.usb_paddles.ready && button == name,
+                ControllerButton::BluetoothKey(_) => false,
             });
         held || moving || flash
-    }
-
-    fn paddle_for_bluetooth_key(&self, key: u8) -> Option<usize> {
-        let Some((super::ProfileSource::Bluetooth, slot @ 1..=3)) = self.live_profile() else {
-            return None;
-        };
-        let profile = self
-            .editor()
-            .snapshot()?
-            .slots
-            .iter()
-            .find(|profile| profile.slot == slot)?;
-        let value = format!("key:{key}");
-        let mut matching = PADDLE_NAMES.iter().enumerate().filter(|(_, name)| {
-            profile
-                .assignments
-                .iter()
-                .chain(&profile.shift_assignments)
-                .any(|item| item.input == **name && item.current.value == value)
-        });
-        let (index, _) = matching.next()?;
-        matching.next().is_none().then_some(index)
     }
 
     fn control_color(&self, input: Control) -> Option<u32> {
@@ -623,7 +632,7 @@ impl Studio {
     }
 
     fn control_hint(&self, stage: &Stage, input: Control, shape: Shape) -> impl IntoElement {
-        let [x, y] = shape.center();
+        let [x, y] = shape.label_anchor(input);
         let anchor = stage.x(x);
         let y = stage.y(y);
         let right = x >= STAGE_WIDTH / 2.;
@@ -637,10 +646,16 @@ impl Studio {
         let label = self.assignment(input).map_or_else(
             || input.label().to_owned(),
             |item| {
-                if PADDLES.contains(&input) {
-                    format!("{} · {}", input.id(), output_label(&item.current))
+                let target = self.editor().setting(item);
+                if target != &item.current {
+                    format!(
+                        "{} · {} → {}",
+                        input.id(),
+                        output_label(&item.current),
+                        output_label(target)
+                    )
                 } else {
-                    input.label().to_owned()
+                    format!("{} · {}", input.id(), output_label(target))
                 }
             },
         );
@@ -708,11 +723,17 @@ impl Studio {
                 if matches!(input, Control::Ls | Control::Rs) {
                     return None;
                 }
+                let selected = match angle {
+                    Angle::Front => self.face == input,
+                    Angle::Top => self.shoulder == input,
+                    Angle::Rear => self.paddle == Some(input),
+                };
                 let draft = angle == Angle::Rear && self.has_paddle_override(input);
                 let color = self
                     .control_color(input)
-                    .or(draft.then_some((ACCENT << 8) | 0x2e))?;
-                Some((shape, color, draft))
+                    .or(draft.then_some((ACCENT << 8) | 0x2e))
+                    .or(selected.then_some(0xffffff14))?;
+                Some((shape, color, selected))
             })
             .collect();
         let hint = controls
@@ -740,15 +761,10 @@ impl Studio {
                 canvas(
                     move |box_, _, _| measure.set(box_),
                     move |box_, (), window, _| {
-                        for (shape, color, draft) in highlights {
+                        for (shape, color, selected) in highlights {
                             shape.paint(box_, PathBuilder::fill(), color, window);
-                            if draft {
-                                shape.paint(
-                                    box_,
-                                    PathBuilder::stroke(px(1.5)),
-                                    (ACCENT << 8) | 0xff,
-                                    window,
-                                );
+                            if selected {
+                                shape.paint(box_, PathBuilder::stroke(px(2.)), 0xffffffef, window);
                             }
                         }
                     },
@@ -823,12 +839,45 @@ impl Studio {
             figure
         };
         figure
+            .children(controls.iter().filter_map(|&(input, shape)| {
+                if !matches!(input, Control::A | Control::B | Control::X | Control::Y)
+                    && !PADDLES.contains(&input)
+                {
+                    return None;
+                }
+                let [x, y] = shape.label_anchor(input);
+                Some(
+                    stage
+                        .overlay(x, y, 22., 16.)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.))
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(if self.live_control(input) {
+                            super::PRIMARY_INK
+                        } else {
+                            0xffffff
+                        }))
+                        .child(input.id()),
+                )
+            }))
             .when(angle != Angle::Rear, |ui| {
                 let y = if angle == Angle::Front { 180. } else { 214. };
+                let active = self.live_profile().map(|(_, slot)| slot);
                 ui.child(
                     stage
-                        .overlay(STAGE_WIDTH / 2., y, 32., 30.)
-                        .child(self.slot_strips(cx)),
+                        .overlay(STAGE_WIDTH / 2., y, 32., 28.)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .children((1..=3).map(|slot| {
+                            let (width, color) = slot_strip_style(slot, active);
+                            div().w(px(width)).h(px(3.)).rounded_full().bg(rgb(color))
+                        })),
                 )
             })
             .when_some(hint, |ui, (input, shape)| {
@@ -848,17 +897,12 @@ impl Studio {
                         .child(self.shoulder_button(Control::Rt, true, cx))
                         .child(self.shoulder_button(Control::Lt, true, cx)),
                 )
-                .children(
-                    [[Control::P1, Control::P3], [Control::P2, Control::P4]]
-                        .into_iter()
-                        .map(|pair| {
-                            row().items_start().gap_3().pb_2().children(
-                                pair.into_iter().map(|input| {
-                                    div().flex_1().child(self.paddle_field(input, cx))
-                                }),
-                            )
-                        }),
-                ),
+                .children(REAR_ROWS.into_iter().map(|pair| {
+                    row().items_start().gap_3().pb_2().children(
+                        pair.into_iter()
+                            .map(|input| div().flex_1().child(self.paddle_field(input, cx))),
+                    )
+                })),
             Angle::Top => controls.children(
                 [[Control::Lt, Control::Rt], [Control::Lb, Control::Rb]]
                     .into_iter()
@@ -993,11 +1037,14 @@ impl Studio {
             .child(
                 row()
                     .gap_2()
-                    .child(caption(input.id()).when(self.live_control(input), |ui| {
-                        ui.text_color(rgb(ACCENT_TEXT))
-                    }))
+                    .child(caption(input.id()).when(
+                        self.live_control(input) || self.paddle == Some(input),
+                        |ui| ui.text_color(rgb(ACCENT_TEXT)),
+                    ))
                     .child(self.assignment_field(input, 95., cx)),
             )
+            .min_h(px(54.))
+            .min_w(px(136.))
             .when_some(changed, |ui, label| {
                 ui.child(
                     caption(label).when(!editor.is_busy() && !editor.needs_read(), |ui| {
@@ -1015,14 +1062,32 @@ impl Studio {
                 let mode = editor.paddle_mode();
                 let mode_row = base.child(caption("Output for all paddles")).child(
                     if !editor.needs_read()
+                        && editor.write_unverified().is_none()
                         && !editor.is_busy()
-                        && editor.supports_paddle_keyboard()
+                        && editor.paddle_keyboard_support() != SupportLevel::Unsupported
                     {
                         dropdown("paddle-mode", mode_name(mode), 120., ButtonStyle::Normal)
                             .on_click(cx.listener(move |studio, event, window, cx| {
                                 let items = [PaddleMode::Gamepad, PaddleMode::Keyboard]
                                     .into_iter()
-                                    .map(|value| (mode_name(value).into(), Choice::Mode(value)))
+                                    .map(|value| {
+                                        if value == PaddleMode::Keyboard
+                                            && studio.editor().paddle_keyboard_support()
+                                                == SupportLevel::ExperimentalBootstrap
+                                        {
+                                            if studio.editor().has_non_paddle_edits() {
+                                                return (
+                                                    "Save other edits first".into(),
+                                                    Choice::Keep,
+                                                );
+                                            }
+                                            return (
+                                                "F-keys · Preview only".into(),
+                                                Choice::Mode(value),
+                                            );
+                                        }
+                                        (mode_name(value).into(), Choice::Mode(value))
+                                    })
                                     .collect();
                                 studio.open_popup(
                                     event,
@@ -1036,6 +1101,8 @@ impl Studio {
                     } else {
                         let label = if editor.assignments().is_empty() {
                             "—"
+                        } else if editor.unknown_paddles() {
+                            "Unknown · View only"
                         } else {
                             mode_name(mode)
                         };
@@ -1046,18 +1113,11 @@ impl Studio {
                     .items_center()
                     .gap_3()
                     .when(!compact && editor.snapshot().is_some(), |ui| {
-                        ui.child(
-                            row()
-                                .items_start()
-                                .gap_5()
-                                .flex_wrap()
-                                .justify_center()
-                                .children(
-                                    PADDLES
-                                        .into_iter()
-                                        .map(|input| self.paddle_field(input, cx)),
-                                ),
-                        )
+                        ui.child(column().gap_1().children(REAR_ROWS.into_iter().map(|pair| {
+                            row().items_start().gap_8().children(
+                                pair.into_iter().map(|input| self.paddle_field(input, cx)),
+                            )
+                        })))
                     })
                     .child(mode_row)
             }
@@ -1099,7 +1159,24 @@ impl Studio {
                 }),
             Angle::Top => {
                 let input = self.shoulder;
-                let row = base.child(title(input.label(), 14.));
+                let row = if compact {
+                    base.child(title(input.label(), 14.))
+                } else {
+                    base.child(
+                        dropdown("top-choice", input.label(), 144., ButtonStyle::Normal).on_click(
+                            cx.listener(move |studio, event, window, cx| {
+                                let controls = [Control::Lt, Control::Rt, Control::Lb, Control::Rb];
+                                let index =
+                                    controls.iter().position(|&item| item == input).unwrap_or(0);
+                                let choices = controls
+                                    .into_iter()
+                                    .map(|item| (item.label().into(), Choice::Input(item)))
+                                    .collect();
+                                studio.open_popup(event, choices, index, window, cx);
+                            }),
+                        ),
+                    )
+                };
                 if let Some(axis) = input.trigger() {
                     let percent = (self.live_axes()[axis + 4] * 100.).round() as u8;
                     row.child(caption("Live pull"))
@@ -1122,6 +1199,8 @@ impl Studio {
     fn assignment_is_editable(&self, input: Control) -> bool {
         let editor = self.editor();
         !editor.is_busy()
+            && editor.write_unverified().is_none()
+            && (!editor.is_bootstrap_draft() || PADDLES.contains(&input))
             && !editor.needs_read()
             && self
                 .assignment(input)
@@ -1147,7 +1226,14 @@ impl Studio {
         let Some(assignment) = self.assignment(input) else {
             return caption("—").into_any_element();
         };
-        let label = output_label(editor.setting(assignment));
+        let setting = editor.setting(assignment);
+        let label = output_label(setting);
+        let shared = setting != &assignment.current
+            && setting.value != "pad:0"
+            && editor
+                .assignments()
+                .iter()
+                .any(|other| other.input != assignment.input && editor.setting(other) == setting);
         if !self.assignment_is_editable(input) {
             return div()
                 .min_h(px(26.))
@@ -1155,12 +1241,16 @@ impl Studio {
                 .child(label)
                 .into_any_element();
         }
-        let style = if editor.is_paddle_override(assignment) {
+        let style = if setting != &assignment.current {
             ButtonStyle::Draft
         } else {
             ButtonStyle::Normal
         };
         dropdown(input.id(), label, width, style)
+            .when(shared, |ui| {
+                ui.border_color(rgb(WARNING))
+                    .tooltip(|_, cx| cx.new(|_| SharedOutput).into())
+            })
             .on_click(cx.listener(move |studio, event, window, cx| {
                 if matches!(input, Control::P1 | Control::P2 | Control::P3 | Control::P4) {
                     studio.paddle = Some(input);
@@ -1177,7 +1267,7 @@ impl Studio {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editor().is_busy() || self.editor().needs_read() {
+        if !self.assignment_is_editable(input) {
             return;
         }
         let Some(assignment) = self.assignment(input) else {
@@ -1189,11 +1279,8 @@ impl Studio {
         if options.is_empty() {
             return;
         }
-        let index = options
-            .iter()
-            .position(|option| &option.value == selected)
-            .unwrap_or(0);
-        let items = options
+        let index = options.iter().position(|option| &option.value == selected);
+        let mut items: Vec<_> = options
             .into_iter()
             .map(|option| {
                 (
@@ -1202,7 +1289,16 @@ impl Studio {
                 )
             })
             .collect();
-        self.open_popup(event, items, index, window, cx);
+        if index.is_none() {
+            items.insert(
+                0,
+                (
+                    format!("Keep {}", output_label(&assignment.current)),
+                    Choice::Keep,
+                ),
+            );
+        }
+        self.open_popup(event, items, index.unwrap_or(0), window, cx);
     }
 }
 
@@ -1217,30 +1313,24 @@ fn stick_offset([x, y]: [f32; 2]) -> [f32; 2] {
     [x / magnitude * distance, -y / magnitude * distance]
 }
 
-fn slot_strip_style(slot: u8, viewing: bool, active_slot: Option<u8>) -> (f32, u32) {
-    match (active_slot, viewing) {
-        (Some(0), _) => (12., 0x707b85),
-        (Some(active), true) if active == slot => (16., ACCENT_TEXT),
-        (Some(active), false) if active == slot => (12., 0xd5dde6),
-        (_, true) => (16., ACCENT),
-        _ => (12., 0x707b85),
+fn slot_strip_style(slot: u8, active: Option<u8>) -> (f32, u32) {
+    if active == Some(slot) {
+        (16., ACCENT_TEXT)
+    } else {
+        (12., 0x707b85)
     }
 }
 
-struct SlotHint(SharedString);
-
-impl Render for SlotHint {
+struct SharedOutput;
+impl Render for SharedOutput {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .px_2()
-            .py_1()
-            .text_size(px(12.))
-            .rounded(px(4.))
-            .bg(rgb(0x30373f))
-            .text_color(rgb(super::TEXT))
-            .border_1()
-            .border_color(rgb(LINE))
-            .child(self.0.clone())
+            .p_2()
+            .bg(rgb(super::FIELD))
+            .rounded_md()
+            .child(caption(
+                "Another input uses this output. See Review for details.",
+            ))
     }
 }
 
@@ -1312,13 +1402,25 @@ mod tests {
     }
 
     #[test]
-    fn default_profile_dims_all_strips_even_when_viewing_slot_three() {
+    fn diagram_strips_show_only_the_live_controller_slot() {
         for slot in 1..=3 {
-            assert_eq!(slot_strip_style(slot, slot == 3, Some(0)), (12., 0x707b85));
+            assert_eq!(slot_strip_style(slot, Some(0)), (12., 0x707b85));
+            assert_eq!(slot_strip_style(slot, None), (12., 0x707b85));
+            assert_eq!(slot_strip_style(slot, Some(slot)), (16., ACCENT_TEXT));
         }
-        assert_eq!(slot_strip_style(3, true, Some(3)), (16., ACCENT_TEXT));
-        assert_eq!(slot_strip_style(3, false, Some(3)), (12., 0xd5dde6));
-        assert_eq!(slot_strip_style(3, true, Some(1)), (16., ACCENT));
+    }
+
+    #[test]
+    fn all_four_rear_labels_are_inside_their_hit_regions() {
+        for input in PADDLES {
+            let shape = Angle::Rear
+                .controls()
+                .iter()
+                .find(|(id, _)| *id == input)
+                .unwrap()
+                .1;
+            assert!(shape.contains(shape.label_anchor(input)), "{}", input.id());
+        }
     }
 
     #[test]

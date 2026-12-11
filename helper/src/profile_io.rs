@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, ensure};
 use elite_profiles::{
     ApplyRequest, DeviceSnapshot, Page, Profile, Snapshot, WRITABLE_SLOT, page_order, page_size,
-    plan,
+    plan_for_write,
 };
 
 use crate::device::{Usb, standalone_read_page};
@@ -92,16 +92,51 @@ pub(crate) fn read(mut device: impl ProfileDevice) -> Result<DeviceSnapshot> {
     finish(device, snapshot, active_slot)
 }
 
+#[derive(Debug)]
+pub(crate) struct BeforeWrite(pub(crate) anyhow::Error);
+
+impl std::fmt::Display for BeforeWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for BeforeWrite {}
+
 pub(crate) fn apply<D: ProfileDevice>(
     apply: &ApplyRequest,
     open: impl FnOnce() -> Result<D>,
 ) -> Result<DeviceSnapshot> {
+    let (mut device, planned) = preflight(apply, open).map_err(BeforeWrite)?;
+
+    device
+        .write_profile(WRITABLE_SLOT, &planned.pages)
+        .context("запись прервана. Состояние профиля не подтверждено")?;
+    let (after, active_slot) = timed("usb.check_result", 12, || -> Result<_> {
+        let (after, active_slot) = read_pages(|id| device.read_page_status(id))
+            .context("не удалось сверить все три слота после записи")?;
+        for (slot, expected) in after.iter().zip(&planned.expected) {
+            ensure!(
+                slot == expected,
+                "слот {} после записи побайтно не совпал с ожидаемым состоянием",
+                slot.slot
+            );
+        }
+        Ok((after, active_slot))
+    })?;
+    finish(device, after, active_slot)
+}
+
+fn preflight<D: ProfileDevice>(
+    apply: &ApplyRequest,
+    open: impl FnOnce() -> Result<D>,
+) -> Result<(D, elite_profiles::WritePlan)> {
     ensure!(
         !apply.device_id.is_empty(),
         "не указан идентификатор USB-контроллера"
     );
     let request = &apply.request;
-    let planned = plan(request)?;
+    let planned = plan_for_write(request)?;
     let mut device = open()?;
     timed("usb.check_identity", 0, || -> Result<()> {
         ensure!(
@@ -119,20 +154,5 @@ pub(crate) fn apply<D: ProfileDevice>(
         );
         Ok(())
     })?;
-    device
-        .write_profile(WRITABLE_SLOT, &planned.pages)
-        .context("запись прервана. Состояние профиля не подтверждено")?;
-    let (after, active_slot) = timed("usb.check_result", 12, || -> Result<_> {
-        let (after, active_slot) = read_pages(|id| device.read_page_status(id))
-            .context("не удалось сверить все три слота после записи")?;
-        for (slot, expected) in after.iter().zip(&planned.expected) {
-            ensure!(
-                slot == expected,
-                "слот {} после записи побайтно не совпал с ожидаемым состоянием",
-                slot.slot
-            );
-        }
-        Ok((after, active_slot))
-    })?;
-    finish(device, after, active_slot)
+    Ok((device, planned))
 }

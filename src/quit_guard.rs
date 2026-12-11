@@ -1,6 +1,6 @@
 use std::{
     mem, ptr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use objc2::{
@@ -9,6 +9,42 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static PROMPTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_dirty(value: bool) {
+    DIRTY.store(value, Ordering::Release);
+}
+
+// Only run a nested modal loop from AppKit's termination callback, outside
+// GPUI's borrow of the window. The default Return/Escape answer is Cancel.
+fn discard_on_quit() -> bool {
+    use objc2_app_kit::{NSAlert, NSAlertSecondButtonReturn};
+    use objc2_foundation::{MainThreadMarker, ns_string};
+    if !DIRTY.load(Ordering::Acquire) {
+        return true;
+    }
+    let Some(main) = MainThreadMarker::new() else {
+        return false;
+    };
+    if PROMPTING.swap(true, Ordering::AcqRel) {
+        return false;
+    }
+    let alert = NSAlert::new(main);
+    alert.setMessageText(ns_string!("Discard unsaved changes and quit?"));
+    alert.setInformativeText(ns_string!(
+        "Slot 3 drafts in both paddle modes will be lost."
+    ));
+    alert.addButtonWithTitle(ns_string!("Cancel"));
+    alert.addButtonWithTitle(ns_string!("Discard and Quit"));
+    let discard = alert.runModal() == NSAlertSecondButtonReturn;
+    PROMPTING.store(false, Ordering::Release);
+    if discard {
+        set_dirty(false);
+    }
+    discard
+}
 
 static OPERATIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -79,7 +115,10 @@ extern "C-unwind" fn should_terminate(
 }
 
 fn termination_reply() -> NSApplicationTerminateReply {
-    if OPERATIONS.load(Ordering::Acquire) == 0 {
+    if OPERATIONS.load(Ordering::Acquire) == 0
+        && discard_on_quit()
+        && OPERATIONS.load(Ordering::Acquire) == 0
+    {
         NSApplicationTerminateReply::TerminateNow
     } else {
         NSApplicationTerminateReply::TerminateCancel

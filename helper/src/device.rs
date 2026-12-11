@@ -110,24 +110,31 @@ impl<T: InterruptIo> Session<T> {
             let Some(size) = self.io.read(&mut buffer, remaining)? else {
                 return Ok(None);
             };
-            let bytes = &buffer[..size];
-            let packet = match Packet::parse(bytes) {
-                Ok(packet) => packet,
-                // Out-of-scope unsolicited messages may use multi-fragment GIP framing.
-                Err(_) if bytes.first() != Some(&CONFIG) => continue,
-                Err(error) => return Err(error),
-            };
-            if let Some(ack) = packet.ack() {
-                self.io.write(&ack)?;
+            let mut bytes = &buffer[..size];
+            let mut answer = None;
+            while bytes.iter().any(|byte| *byte != 0) {
+                let packet = match Packet::parse(bytes) {
+                    Ok(packet) => packet,
+                    // Out-of-scope unsolicited messages may use multi-fragment GIP framing.
+                    Err(_) if bytes.first() != Some(&CONFIG) => break,
+                    Err(error) => return Err(error),
+                };
+                bytes = &bytes[packet.frame_size..];
+                if let Some(ack) = packet.ack() {
+                    self.io.write(&ack)?;
+                }
+                if request.is_some_and(|r| r.first() == Some(&READ))
+                    && packet.command == CONFIG
+                    && matches!(packet.payload, [] | [READ] | [READ, _])
+                {
+                    bail!("Усечённый ответ READ");
+                }
+                if answer.is_none() && request.is_none_or(|request| packet.answers(request)) {
+                    answer = Some(packet.payload.to_vec());
+                }
             }
-            if request.is_some_and(|r| r.first() == Some(&READ))
-                && packet.command == CONFIG
-                && matches!(packet.payload, [] | [READ] | [READ, _])
-            {
-                bail!("Усечённый ответ READ");
-            }
-            if request.is_none_or(|request| packet.answers(request)) {
-                return Ok(Some(packet.payload.to_vec()));
+            if answer.is_some() {
+                return Ok(answer);
             }
         }
         Ok(None)
@@ -402,6 +409,15 @@ mod tests {
                 vec![CONFIG, NEEDS_ACK, 1, 2, INIT, 0]
             ]
         );
+    }
+
+    #[test]
+    fn responds_to_config_after_input_in_the_same_transfer() {
+        let input = protocol::frame(0x20, NEEDS_ACK, 1, &[2, 0]);
+        let init = protocol::frame(CONFIG, 0, 74, &[INIT, 0]);
+        let mut usb = session([[input, init, vec![0; 5]].concat()]);
+        usb.handshake(Startup::EarlyInit).unwrap();
+        assert_eq!(usb.io.sent.len(), 2);
     }
 
     #[test]

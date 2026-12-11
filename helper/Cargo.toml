@@ -8,6 +8,9 @@ publish = false
 name = "elite-studio-profile"
 path = "src/main.rs"
 
+[features]
+experimental-firmware-install = []
+
 [dependencies]
 elite-profiles = { path = "../profiles" }
 anyhow = "1"
@@ -17,6 +20,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sha2 = "=0.10.9"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
 
 [build-dependencies]
 cc = "=1.13.0"

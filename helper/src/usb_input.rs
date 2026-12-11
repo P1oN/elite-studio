@@ -97,7 +97,7 @@ fn receive(io: &mut impl InterruptIo, channel: &mut UnixStream) -> Result<()> {
             if let Some(held) = decoder.observe(&packet) {
                 send(channel, wire::PADDLES, &[held])?;
             }
-            transfer = &transfer[4 + packet.payload.len()..];
+            transfer = &transfer[packet.frame_size..];
         }
     }
     Ok(())

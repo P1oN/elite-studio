@@ -24,9 +24,10 @@ if [ "${ELITE_STUDIO_DISTRIBUTION:-0}" = 1 ]; then
 else
     set -- --timestamp=none
 fi
-mkdir -p "$project/dist"
-destination="$project/dist/Elite Studio.app"
-stage=$(mktemp -d "$project/dist/.build.XXXXXXXX")
+output_dir=${ELITE_STUDIO_OUTPUT_DIR:-"$project/dist"}
+mkdir -p "$output_dir"
+destination="$output_dir/Elite Studio.app"
+stage=$(mktemp -d "$output_dir/.build.XXXXXXXX")
 previous="$stage/previous.app"
 
 cleanup() {
@@ -51,7 +52,19 @@ install -m 644 "$project/packaging/EliteStudio.icns" "$app/Contents/Resources/"
 /usr/bin/xcrun swift "$project/packaging/installer-background.swift" \
     "$app/Contents/Resources/installer-background.tiff"
 install -m 644 "$project/LICENSE" "$app/Contents/Resources/LICENSE-Elite-Studio"
-cargo build --locked --release -p elite-studio-profile
+build_binary() {
+    if [ "$ELITE_FIRMWARE" = 1 ]; then
+        cargo build --locked --release -p "$1" --features experimental-firmware-install
+    else
+        cargo build --locked --release -p "$1"
+    fi
+}
+ELITE_FIRMWARE=${ELITE_STUDIO_EXPERIMENTAL_FIRMWARE:-0}
+if [ "$ELITE_FIRMWARE" = 1 ] && [ "${ELITE_STUDIO_DISTRIBUTION:-0}" = 1 ]; then
+    echo "Experimental firmware installation is unavailable in distribution builds." >&2
+    exit 1
+fi
+build_binary elite-studio-profile
 install -m 755 "$CARGO_TARGET_DIR/release/elite-studio-profile" "$app/Contents/Helpers/elite-studio-profile"
 install -m 644 "$project/helper/LICENSE-xbelite2-configurator" "$app/Contents/Resources/"
 install -m 644 "$project/helper/LICENSE-xboxctl" "$app/Contents/Resources/"
@@ -65,7 +78,7 @@ if [ "${ELITE_STUDIO_DISTRIBUTION:-0}" = 1 ] &&
     exit 1
 fi
 helper_hash=$(/usr/bin/shasum -a 256 < "$helper")
-ELITE_STUDIO_HELPER_SHA256=${helper_hash%% *} cargo build --locked --release -p elite-studio
+ELITE_STUDIO_HELPER_SHA256=${helper_hash%% *} build_binary elite-studio
 install -m 755 "$CARGO_TARGET_DIR/release/elite-studio" "$app/Contents/MacOS/elite-studio"
 /usr/bin/codesign --force "$@" --sign "$sign_identity" "$app"
 /usr/bin/codesign --verify --deep --strict "$app"

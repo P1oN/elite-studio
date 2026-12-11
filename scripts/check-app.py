@@ -28,10 +28,15 @@ def main():
             raise ValueError(f"Unexpected runtime dependency: {path}")
 
     fixtures = root / "helper/testdata"
-    snapshot = json.loads((fixtures / "profiles-before.json").read_text())
+    snapshots = {
+        "hardware": json.loads((fixtures / "profiles-before.json").read_text()),
+        "no_keyboard_reference": json.loads(
+            (fixtures / "profiles-no-keyboard-reference.json").read_text()
+        ),
+    }
     cases = json.loads((fixtures / "plans.json").read_text())
     for case in cases:
-        source = copy.deepcopy(snapshot)
+        source = copy.deepcopy(snapshots[case.get("source_fixture", "hardware")])
         for slot in source:
             for page in slot["pages"]:
                 if page["page_id"] in case["source_pages"]:
@@ -39,9 +44,14 @@ def main():
         request = {"slot": 3, "snapshot": source, "edits": case["edits"]}
         command = [helper, "preview", json.dumps(request, separators=(",", ":"))]
         preview = json.loads(subprocess.check_output(command, env={}, cwd="/", timeout=10))
+        gui_preview = json.loads(subprocess.check_output(
+            [gui, "--offline-preview"], input=command[2].encode(), env={}, cwd="/", timeout=10
+        ))
+        if gui_preview != preview:
+            raise ValueError(f"App and helper disagree: {case['name']}")
         if preview != case["preview"]:
             raise ValueError(f"Packaged preview differs from expected plan: {case['name']}")
-    print(f"Signed bundle, pinned helper, system libraries and {len(cases)} offline previews passed.")
+    print(f"Signed bundle, pinned helper, system libraries and {len(cases)} offline previews in both binaries passed.")
 
 
 if __name__ == "__main__":

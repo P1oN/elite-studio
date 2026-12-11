@@ -18,7 +18,7 @@ const MAX_CATALOG_SIZE: u64 = 1024 * 1024;
 const PACKAGE_PREFIX: &str = "DELP_045E_0B00_v_";
 
 pub(crate) struct Comparison {
-    _directory: TempDir,
+    directory: TempDir,
     request: Request,
     pub(crate) beta: bool,
     pub(crate) components: Vec<Component>,
@@ -45,6 +45,16 @@ impl Comparison {
                 .components
                 .iter()
                 .any(|component| component.installed < component.available)
+    }
+
+    pub(crate) fn progress_socket(&self) -> Result<std::os::unix::net::UnixDatagram> {
+        let socket = std::os::unix::net::UnixDatagram::bind(
+            self.directory
+                .path()
+                .join(crate::firmware_wire::PROGRESS_SOCKET),
+        )?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
     }
 
     pub(crate) fn install(mut self) -> Result<Version> {
@@ -143,7 +153,7 @@ pub(crate) fn check(serial: String) -> Result<Comparison> {
         "The controller did not report firmware versions"
     );
     Ok(Comparison {
-        _directory: directory,
+        directory,
         request,
         beta: package.beta,
         components,
